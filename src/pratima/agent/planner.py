@@ -8,6 +8,7 @@ from typing import Literal
 
 from pratima.agent.ollama_client import OllamaClientWrapper
 from pratima.schemas import (
+    CLASS_SYNONYMS,
     AgentAction,
     DetectImageAction,
     DirectionFilter,
@@ -24,6 +25,8 @@ Convert the user's message and the currently drawn shapes into ONE JSON object m
 3) {"action":"query_events","question":"how many trucks crossed in the first minute?"}
 
 Rules:
+- Use singular physical object nouns in "classes" (e.g. "person" instead of "people", "car" instead of "cars").
+- Never set direction_filter, tracker, backend, stride, or conf to null; use "any" for direction_filter when unspecified.
 - For "all objects" / "everything", set "prompt_free": true and "classes": [].
 - For color/clothing/attribute phrases like "red car" or "person with helmet", put the base noun ("car", "person") in "classes" and put the modifier ("red", "with helmet") in "attribute_filter".
 - If the user mentions moving/handheld camera, set "tracker": "botsort"; otherwise "bytetrack".
@@ -80,8 +83,12 @@ def fallback_parse_request(
         "detect",
         "find",
         "count",
+        "counted",
+        "counting",
         "track",
+        "tracking",
         "show",
+        "see",
         "all",
         "objects",
         "object",
@@ -89,32 +96,71 @@ def fallback_parse_request(
         "anything",
         "passing",
         "crossing",
+        "cross",
         "that",
         "this",
+        "these",
+        "those",
         "the",
         "a",
         "an",
         "in",
         "on",
+        "at",
+        "to",
+        "from",
+        "into",
+        "onto",
+        "across",
+        "through",
         "image",
         "photo",
+        "picture",
         "video",
+        "clip",
+        "frame",
+        "scene",
         "line",
         "zone",
         "polygon",
         "box",
         "circle",
         "curve",
+        "road",
+        "street",
+        "sidewalk",
+        "pavement",
+        "ground",
+        "floor",
         "going",
         "moving",
+        "walking",
         "left",
         "right",
         "up",
         "down",
         "out",
         "and",
+        "or",
         "of",
         "with",
+        "should",
+        "would",
+        "could",
+        "can",
+        "must",
+        "need",
+        "want",
+        "be",
+        "is",
+        "are",
+        "was",
+        "were",
+        "please",
+        "how",
+        "many",
+        "here",
+        "there",
         *color_words,
     }
     tokens = re.findall(r"[a-zA-Z]+", lower)
@@ -122,13 +168,15 @@ def fallback_parse_request(
     if not prompt_free:
         for tok in tokens:
             if tok not in stop_words and len(tok) > 1:
-                singular = (
-                    tok[:-1]
-                    if tok.endswith("s") and len(tok) > 3 and not tok.endswith("ss")
-                    else tok
-                )
-                if singular not in classes:
-                    classes.append(singular)
+                mapped = CLASS_SYNONYMS.get(tok)
+                if mapped is None:
+                    mapped = (
+                        tok[:-1]
+                        if tok.endswith("s") and len(tok) > 3 and not tok.endswith("ss")
+                        else tok
+                    )
+                if mapped not in classes:
+                    classes.append(mapped)
         classes = classes[:5]
         if not classes:
             prompt_free = True

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -10,6 +10,44 @@ ShapeType = Literal["line", "polygon", "rect", "circle", "freehand"]
 DirectionFilter = Literal["any", "in", "out", "left", "right", "up", "down"]
 TrackerChoice = Literal["bytetrack", "botsort"]
 BackendChoice = Literal["auto", "yoloe", "yoloe_pf", "grounding_dino", "sam31", "motion"]
+
+CLASS_SYNONYMS: dict[str, str] = {
+    "people": "person",
+    "persons": "person",
+    "pedestrian": "person",
+    "pedestrians": "person",
+    "human": "person",
+    "humans": "person",
+    "man": "person",
+    "woman": "person",
+    "cars": "car",
+    "vehicles": "car",
+    "trucks": "truck",
+    "buses": "bus",
+    "bikes": "bicycle",
+    "bicycles": "bicycle",
+    "motorbikes": "motorcycle",
+    "motorcycles": "motorcycle",
+}
+
+
+def normalize_classes(raw_classes: list[str]) -> list[str]:
+    """Normalize plural/colloquial nouns into detector-friendly singular labels."""
+    out: list[str] = []
+    for item in raw_classes:
+        token = str(item).strip().lower()
+        if not token:
+            continue
+        mapped = CLASS_SYNONYMS.get(token, token)
+        if mapped not in out:
+            out.append(mapped)
+    return out
+
+
+def _drop_null_defaults(data: Any, nullable_keep: set[str]) -> Any:
+    if not isinstance(data, dict):
+        return data
+    return {k: v for k, v in data.items() if v is not None or k in nullable_keep}
 
 
 class NormalizedPoint(BaseModel):
@@ -49,6 +87,16 @@ class DetectImageAction(BaseModel):
     backend: BackendChoice = "auto"
     conf: float = Field(default=0.25, ge=0.05, le=0.95)
 
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_nulls(cls, data: Any) -> Any:
+        return _drop_null_defaults(data, {"attribute_filter"})
+
+    @model_validator(mode="after")
+    def clean_classes(self) -> DetectImageAction:
+        self.classes = normalize_classes(self.classes)
+        return self
+
 
 class TrackVideoAction(BaseModel):
     """Agent action for video tracking, line crossing, and zone analytics."""
@@ -63,6 +111,16 @@ class TrackVideoAction(BaseModel):
     backend: BackendChoice = "auto"
     stride: int = Field(default=1, ge=1, le=10)
     conf: float = Field(default=0.25, ge=0.05, le=0.95)
+
+    @model_validator(mode="before")
+    @classmethod
+    def coerce_nulls(cls, data: Any) -> Any:
+        return _drop_null_defaults(data, {"attribute_filter"})
+
+    @model_validator(mode="after")
+    def clean_classes(self) -> TrackVideoAction:
+        self.classes = normalize_classes(self.classes)
+        return self
 
 
 class QueryEventsAction(BaseModel):

@@ -386,7 +386,13 @@ class VisionPipeline:
 
         backend = self.select_backend(action.backend, "video", action.prompt_free)
         selected_shapes = [s for s in shapes if not action.shape_ids or s.id in action.shape_ids]
-        geom = GeometryEngine(selected_shapes, frame_w=width, frame_h=height)
+        crossing_thresh = 1 if action.stride > 1 else 2
+        geom = GeometryEngine(
+            selected_shapes,
+            frame_w=width,
+            frame_h=height,
+            minimum_crossing_threshold=crossing_thresh,
+        )
 
         self.store.create_run(
             run_id=run_id,

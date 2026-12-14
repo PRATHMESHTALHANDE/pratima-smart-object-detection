@@ -105,6 +105,35 @@ def test_planner_ignores_preposition_in_and_enforces_media_type() -> None:
     enforced = plan_user_request("count cars", "video", [line], client=mismatch_llm)  # type: ignore[arg-type]
     assert isinstance(enforced, TrackVideoAction)
 
+    # Exact regression: Ollama returning null defaults + plural 'people'
+    null_llm = _FakeOllamaClient(
+        json_reply={
+            "action": "track_video",
+            "classes": ["people"],
+            "direction_filter": None,
+            "stride": None,
+            "shape_ids": ["line_1"],
+        }
+    )
+    coerced = plan_user_request(
+        "People crossing road should be counted crossing this line",
+        "video",
+        [line],
+        client=null_llm,  # type: ignore[arg-type]
+    )
+    assert isinstance(coerced, TrackVideoAction)
+    assert coerced.classes == ["person"]
+    assert coerced.direction_filter == "any"
+
+    fb_people = plan_user_request(
+        "People crossing road should be counted crossing this line",
+        "video",
+        [line],
+        client=None,
+    )
+    assert isinstance(fb_people, TrackVideoAction)
+    assert fb_people.classes == ["person"]
+
 
 def test_readonly_sqlite_blocks_mutations(tmp_path: Path) -> None:
     store = EventStore(tmp_path / "events.sqlite")
