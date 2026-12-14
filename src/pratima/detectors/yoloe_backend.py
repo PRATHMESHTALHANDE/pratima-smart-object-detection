@@ -80,14 +80,16 @@ class YOLOEBackend:
         prompt_free: bool = False,
     ) -> sv.Detections:
         model = self._ensure_loaded(classes, prompt_free)
-        use_half = self.device.startswith("cuda")
-        results = model.predict(  # type: ignore[attr-defined]
-            source=image_bgr,
-            conf=conf,
-            device=self.device,
-            half=use_half,
-            verbose=False,
-        )
+        predict_kwargs: dict[str, object] = {
+            "source": image_bgr,
+            "conf": conf,
+            "imgsz": 640,
+            "device": self.device,
+            "verbose": False,
+        }
+        if self.device.startswith("cuda"):
+            predict_kwargs["half"] = True
+        results = model.predict(**predict_kwargs)  # type: ignore[attr-defined]
         return self._to_detections(results[0])
 
     def track_video(
@@ -118,13 +120,16 @@ class YOLOEBackend:
                 if not ok or frame is None:
                     break
                 if frame_idx % stride == 0:
-                    results = model.predict(  # type: ignore[attr-defined]
-                        source=frame,
-                        conf=conf,
-                        device=self.device,
-                        half=use_half,
-                        verbose=False,
-                    )
+                    predict_kwargs: dict[str, object] = {
+                        "source": frame,
+                        "conf": conf,
+                        "imgsz": 640,
+                        "device": self.device,
+                        "verbose": False,
+                    }
+                    if use_half:
+                        predict_kwargs["half"] = True
+                    results = model.predict(**predict_kwargs)  # type: ignore[attr-defined]
                     det = self._to_detections(results[0])
                     det.mask = None  # Free per-frame mask tensor immediately for 4 GB VRAM safety
                     tracked = update_tracker(tracker, det, frame)

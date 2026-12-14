@@ -98,6 +98,8 @@ class RunSummary(BaseModel):
     tier_used: str
     total_unique_tracks: int = 0
     total_detections: int = 0
+    frames_processed: int = 0
+    elapsed_s: float = 0.0
     shape_stats: list[ShapeStats] = Field(default_factory=list)
     annotated_media_path: str | None = None
     csv_path: str | None = None

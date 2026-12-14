@@ -40,6 +40,8 @@ hf_token*
 *.safetensors
 *.bin
 *.ckpt
+mobileclip*.ts
+*.ts.part
 
 # Local Media, Outputs & Databases
 /outputs/

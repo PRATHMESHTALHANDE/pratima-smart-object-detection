@@ -211,6 +211,20 @@ class EventStore:
         df.to_csv(out_path, index=False)
         return out_path
 
+    def get_run_events(self, run_id: str, limit: int = 100) -> list[dict[str, Any]]:
+        """Return recent events for a run in chronological order."""
+        return self.query_readonly(
+            """
+            SELECT frame_idx, timestamp_s, tracker_id, base_class,
+                   shape_id, event_type, screen_direction, dwell_s
+            FROM events
+            WHERE run_id = ?
+            ORDER BY frame_idx ASC, id ASC
+            LIMIT ?
+            """,
+            (run_id, limit),
+        )
+
     def query_readonly(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
         """Execute a strictly read-only SELECT query with SQLite authorizer protection."""
         uri = f"file:{self.db_path.resolve().as_posix()}?mode=ro"

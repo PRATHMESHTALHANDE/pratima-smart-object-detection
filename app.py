@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import time
 import uuid
 from pathlib import Path
 from typing import Any
@@ -20,7 +21,7 @@ from pratima.geometry.coordinates import (
     read_oriented_first_frame,
     read_oriented_image,
 )
-from pratima.hardware import detect_hardware
+from pratima.hardware import HardwareProfile, detect_hardware
 from pratima.pipeline import VisionPipeline
 from pratima.schemas import (
     DetectImageAction,
@@ -31,6 +32,19 @@ from pratima.schemas import (
 )
 
 UPLOAD_DIR = Path(os.getenv("PRATIMA_OUTPUT_DIR", "outputs")) / "uploads"
+
+QUICK_SUGGESTIONS = {
+    ":material/directions_car: Track cars crossing shapes": "Track cars in this video",
+    ":material/all_inclusive: Track all objects": "Track all objects crossing that line",
+    ":material/search: Detect objects in image": "Detect all objects in this image",
+}
+
+
+@st.cache_resource(max_entries=1)
+def _get_pipeline(tier: str, num_gpu: int) -> VisionPipeline:
+    hw = detect_hardware()
+    ollama_cfg = OllamaConfig(num_gpu=num_gpu)
+    return VisionPipeline(hardware=hw, ollama_client=OllamaClientWrapper(ollama_cfg))
 
 
 def _save_upload(uploaded_file: Any) -> Path:
@@ -74,9 +88,12 @@ def _render_konva_canvas(
         return konva_objects_to_shapes(raw_json, canvas_w=canvas_w, canvas_h=canvas_h)
     except Exception:
         st.image(
-            bg_image, caption="Preview Frame (Konva component fallback active)", width=canvas_w
+            bg_image,
+            caption="Preview frame (Konva component fallback active)",
+            alt="Preview of uploaded media first frame",
+            width=canvas_w,
         )
-        with st.expander("Manual Shape Input (Fallback)", expanded=False):
+        with st.expander("Manual shape input (fallback)", expanded=False):
             shape_kind = st.selectbox("Fallback shape", ["line", "rect"], key="fb_kind")
             x1 = st.slider("x1", 0.0, 1.0, 0.1, key="fb_x1")
             y1 = st.slider("y1", 0.0, 1.0, 0.5, key="fb_y1")
@@ -104,182 +121,293 @@ def _render_konva_canvas(
             ]
 
 
-def main() -> None:
-    st.set_page_config(page_title="Pratima — Agentic Object Detection", layout="wide")
-    st.title("Pratima — Agentic Object Detection & Spatial Tracking")
+st.set_page_config(page_title="Pratima — Agentic Object Detection", layout="wide")
+st.title("Pratima — Agentic object detection & spatial tracking")
 
-    hw = detect_hardware()
-    if "pipeline" not in st.session_state:
-        ollama_cfg = OllamaConfig(num_gpu=hw.ollama_num_gpu)
-        st.session_state.pipeline = VisionPipeline(
-            hardware=hw, ollama_client=OllamaClientWrapper(ollama_cfg)
-        )
-    if "messages" not in st.session_state:
-        st.session_state.messages = []
-    if "last_run_id" not in st.session_state:
-        st.session_state.last_run_id = None
-    if "last_summary" not in st.session_state:
-        st.session_state.last_summary = None
+hw: HardwareProfile = detect_hardware()
+pipeline = _get_pipeline(hw.recommended_tier, hw.ollama_num_gpu)
 
-    with st.sidebar:
-        st.header("Hardware & Model Tier")
-        st.metric("Active Tier", hw.recommended_tier)
-        st.caption(
-            f"Device: `{hw.device}` | GPU: `{hw.gpu_name or 'None'}` "
-            f"({hw.vram_gib:.2f} GiB) | CUDA: `{hw.cuda_version or 'N/A'}`"
-        )
-        if hw.sam31_ready:
-            st.success("SAM 3.1 Multiplex: READY (Tier 3)")
-        else:
-            st.info(f"SAM 3.1 Multiplex gated: {hw.sam31_block_reason}")
+st.session_state.setdefault("messages", [])
+st.session_state.setdefault("last_run_id", None)
+st.session_state.setdefault("last_summary", None)
 
-        backend_override = st.selectbox(
-            "Vision Backend",
-            ["auto", "yoloe", "yoloe_pf", "grounding_dino", "motion", "sam31"],
-            index=0,
-        )
-        drawing_mode = st.selectbox(
-            "Drawing Tool",
-            ["line", "freedraw", "polygon", "rect", "circle", "transform"],
-            index=0,
-        )
-        tracker_choice = st.selectbox("Tracker", ["bytetrack", "botsort"], index=0)
-        stride = st.slider("Frame Stride (speed vs precision)", 1, 5, 1)
-        conf = st.slider("Confidence Threshold", 0.10, 0.80, 0.25, 0.05)
+with st.sidebar:
+    st.header("Hardware & model tier")
+    st.metric("Active tier", hw.recommended_tier)
+    st.caption(
+        f"Device: `{hw.device}` | GPU: `{hw.gpu_name or 'None'}` "
+        f"({hw.vram_gib:.2f} GiB) | CUDA: `{hw.cuda_version or 'N/A'}`"
+    )
+    if hw.sam31_ready:
+        st.success("SAM 3.1 Multiplex ready (Tier 3)", icon=":material/check_circle:")
+    else:
+        st.info(f"SAM 3.1 Multiplex gated: {hw.sam31_block_reason}", icon=":material/info:")
 
-    col_canvas, col_chat = st.columns([3, 2])
+    backend_override = st.selectbox(
+        "Vision backend",
+        ["auto", "yoloe", "yoloe_pf", "grounding_dino", "motion", "sam31"],
+        index=0,
+    )
+    drawing_mode = st.selectbox(
+        "Drawing tool",
+        ["line", "freedraw", "polygon", "rect", "circle", "transform"],
+        index=0,
+    )
+    tracker_choice = st.selectbox("Tracker", ["bytetrack", "botsort"], index=0)
+    default_stride = 3 if hw.recommended_tier == "tier1_cpu" else 1
+    stride = st.slider(
+        "Frame stride (higher = faster on CPU)",
+        min_value=1,
+        max_value=6,
+        value=default_stride,
+    )
+    max_width = st.selectbox(
+        "Max processing width (speed vs 4K detail)",
+        [1280, 1920, 0],
+        index=0,
+        format_func=lambda v: "Original resolution" if v == 0 else f"{v}px wide (faster)",
+    )
+    conf = st.slider("Confidence threshold", 0.10, 0.80, 0.25, 0.05)
 
-    media_path: Path | None = None
-    media_type: str | None = None
-    shapes: list[DrawnShape] = []
+col_canvas, col_chat = st.columns([3, 2])
 
-    with col_canvas:
-        uploaded = st.file_uploader(
-            "Upload Image or Video",
-            type=["jpg", "jpeg", "png", "webp", "mp4", "mov", "avi", "mkv"],
-        )
-        if uploaded is not None:
-            upload_token = f"{uploaded.name}:{uploaded.size}"
-            if st.session_state.get("uploaded_token") != upload_token:
-                st.session_state.uploaded_path = str(_save_upload(uploaded))
-                st.session_state.uploaded_token = upload_token
-            media_path = Path(st.session_state.uploaded_path)
-            is_video = media_path.suffix.lower() in {".mp4", ".mov", ".avi", ".mkv"}
-            media_type = "video" if is_video else "image"
+media_path: Path | None = None
+media_type: str | None = None
+shapes: list[DrawnShape] = []
 
-            if is_video:
-                frame_bgr, fps, w, h = read_oriented_first_frame(media_path)
-                st.caption(f"Video: {w}×{h} @ {fps:.1f} FPS")
-            else:
-                frame_bgr = read_oriented_image(media_path)
-                h, w = frame_bgr.shape[:2]
-                st.caption(f"Image: {w}×{h}")
+with col_canvas:
+    uploaded = st.file_uploader(
+        "Upload image or video",
+        type=["jpg", "jpeg", "png", "webp", "mp4", "mov", "avi", "mkv"],
+    )
+    if uploaded is not None:
+        upload_token = f"{uploaded.name}:{uploaded.size}"
+        if st.session_state.get("uploaded_token") != upload_token:
+            st.session_state.uploaded_path = str(_save_upload(uploaded))
+            st.session_state.uploaded_token = upload_token
+        media_path = Path(st.session_state.uploaded_path)
+        is_video = media_path.suffix.lower() in {".mp4", ".mov", ".avi", ".mkv"}
+        media_type = "video" if is_video else "image"
 
-            bg_img, cw, ch = _resize_for_canvas(frame_bgr)
-            shapes = _render_konva_canvas(
-                bg_img, cw, ch, drawing_mode, upload_key=st.session_state["uploaded_token"]
+        if is_video:
+            frame_bgr, fps, w, h = read_oriented_first_frame(media_path)
+            st.caption(
+                f"Video: {w}×{h} @ {fps:.1f} FPS (use stride={stride} on {hw.recommended_tier})"
             )
-            if shapes:
-                st.caption(f"Drawn shapes: {', '.join(f'{s.id} ({s.type})' for s in shapes)}")
+        else:
+            frame_bgr = read_oriented_image(media_path)
+            h, w = frame_bgr.shape[:2]
+            st.caption(f"Image: {w}×{h}")
 
-    with col_chat:
-        st.subheader("Agentic Chat")
-        for msg in st.session_state.messages:
-            with st.chat_message(msg["role"]):
-                st.markdown(msg["content"])
-
-        prompt = st.chat_input(
-            "e.g., 'detect cat', 'track cars crossing line_1', 'how many in first 30s?'"
+        bg_img, cw, ch = _resize_for_canvas(frame_bgr)
+        shapes = _render_konva_canvas(
+            bg_img, cw, ch, drawing_mode, upload_key=st.session_state["uploaded_token"]
         )
-        if prompt:
-            if media_path is None and st.session_state.last_run_id is None:
-                st.warning("Upload an image or video first before running a detection or query.")
-            else:
-                st.session_state.messages.append({"role": "user", "content": prompt})
-                pipeline: VisionPipeline = st.session_state.pipeline
-                effective_type = media_type or "video"
-                action = plan_user_request(
-                    message=prompt,
-                    media_type=effective_type,  # type: ignore[arg-type]
-                    shapes=shapes,
-                    has_prior_run=st.session_state.last_run_id is not None,
-                    client=pipeline.ollama,
-                )
+        if shapes:
+            st.caption(
+                f"Drawn shapes ({len(shapes)}): {', '.join(f'{s.id} ({s.type})' for s in shapes)}"
+            )
+        else:
+            st.caption(
+                "Draw a line, freehand curve, or zone on the frame, then run via chat or a quick action."
+            )
 
-                try:
-                    if isinstance(action, QueryEventsAction) or media_path is None:
-                        q_text = (
-                            action.question if isinstance(action, QueryEventsAction) else prompt
-                        )
-                        q_run = action.run_id if isinstance(action, QueryEventsAction) else None
-                        answer = answer_event_question(
-                            q_text,
-                            q_run or st.session_state.last_run_id,
-                            pipeline.store,
+with col_chat:
+    st.subheader("Agentic chat")
+    for msg in st.session_state.messages:
+        with st.chat_message(msg["role"]):
+            if steps := msg.get("steps"):
+                elapsed_lbl = f"Completed in {msg.get('seconds', 0):.1f}s"
+                with st.status(elapsed_lbl, type="compact", state="complete"):
+                    for s_item in steps:
+                        with st.status(s_item["label"], type="step", state="complete"):
+                            st.markdown(s_item["detail"])
+            st.markdown(msg["content"])
+
+    suggestion_slot = st.empty()
+    selected_pill = None
+    if not st.session_state.messages:
+        selected_pill = suggestion_slot.pills(
+            "Quick start",
+            list(QUICK_SUGGESTIONS.keys()),
+            label_visibility="collapsed",
+        )
+
+    prompt = st.chat_input(
+        "e.g., 'detect cat', 'track cars crossing line_1', 'how many in first 30s?'",
+        submit_mode="stop",
+    )
+    if selected_pill and not prompt:
+        prompt = QUICK_SUGGESTIONS[selected_pill]
+        suggestion_slot.empty()
+
+    if prompt:
+        if media_path is None and st.session_state.last_run_id is None:
+            st.warning("Upload an image or video first before running a detection or query.")
+        else:
+            st.session_state.messages.append({"role": "user", "content": prompt})
+            with st.chat_message("user"):
+                st.markdown(prompt)
+
+            effective_type = media_type or "video"
+            t0 = time.perf_counter()
+            step_records: list[dict[str, str]] = []
+
+            with st.chat_message("assistant"):
+                with st.status(":shimmer[Running Pratima pipeline...]", type="compact") as status:
+                    with st.status("Planning action with Ollama", type="step") as plan_step:
+                        action = plan_user_request(
+                            message=prompt,
+                            media_type=effective_type,  # type: ignore[arg-type]
+                            shapes=shapes,
+                            has_prior_run=st.session_state.last_run_id is not None,
                             client=pipeline.ollama,
                         )
-                        reply = f"**Event Query Result:**\n```json\n{answer}\n```"
-                    elif isinstance(action, DetectImageAction):
-                        if backend_override != "auto":
-                            action.backend = backend_override  # type: ignore[assignment]
-                        action.conf = conf
-                        with st.spinner("Running image detection..."):
-                            summary = pipeline.run_image(
-                                media_path, action, shapes, prompt_text=prompt
-                            )
-                        st.session_state.last_run_id = summary.run_id
-                        st.session_state.last_summary = summary
-                        reply = (
-                            f"Detected **{summary.total_detections}** objects using `{summary.backend_used}` "
-                            f"(tier: `{summary.tier_used}`)."
-                        )
-                    elif isinstance(action, TrackVideoAction):
-                        if backend_override != "auto":
-                            action.backend = backend_override  # type: ignore[assignment]
-                        action.tracker = tracker_choice  # type: ignore[assignment]
-                        action.stride = stride
-                        action.conf = conf
-                        with st.spinner("Tracking video & evaluating spatial zones..."):
-                            summary = pipeline.run_video(
-                                media_path, action, shapes, prompt_text=prompt
-                            )
-                        st.session_state.last_run_id = summary.run_id
-                        st.session_state.last_summary = summary
-                        reply = (
-                            f"Processed run `{summary.run_id}` with `{summary.backend_used}`: "
-                            f"**{summary.total_unique_tracks}** unique tracks."
-                        )
-                    else:
-                        reply = "Unsupported action."
-                except Exception as exc:
-                    reply = f"**Error:** {exc}"
+                        plan_detail = f"Action: `{action.model_dump()}`"
+                        st.markdown(plan_detail)
+                        step_records.append({"label": "Planned action", "detail": plan_detail})
 
-                st.session_state.messages.append({"role": "assistant", "content": reply})
-                st.rerun()
+                    try:
+                        if isinstance(action, QueryEventsAction) or media_path is None:
+                            q_text = (
+                                action.question if isinstance(action, QueryEventsAction) else prompt
+                            )
+                            q_run = action.run_id if isinstance(action, QueryEventsAction) else None
+                            answer = answer_event_question(
+                                q_text,
+                                q_run or st.session_state.last_run_id,
+                                pipeline.store,
+                                client=pipeline.ollama,
+                            )
+                            reply = f"**Event query result:**\n```json\n{answer}\n```"
+                        elif isinstance(action, DetectImageAction):
+                            if backend_override != "auto":
+                                action.backend = backend_override  # type: ignore[assignment]
+                            action.conf = conf
+                            with st.status("Running image detection", type="step"):
+                                summary = pipeline.run_image(
+                                    media_path, action, shapes, prompt_text=prompt
+                                )
+                            st.session_state.last_run_id = summary.run_id
+                            st.session_state.last_summary = summary
+                            step_records.append(
+                                {
+                                    "label": f"Detected with {summary.backend_used}",
+                                    "detail": f"{summary.total_detections} objects",
+                                }
+                            )
+                            reply = (
+                                f"Detected **{summary.total_detections}** objects using "
+                                f"`{summary.backend_used}` (tier: `{summary.tier_used}`)."
+                            )
+                        elif isinstance(action, TrackVideoAction):
+                            if backend_override != "auto":
+                                action.backend = backend_override  # type: ignore[assignment]
+                            action.tracker = tracker_choice  # type: ignore[assignment]
+                            action.stride = stride
+                            action.conf = conf
+                            prog_bar = st.progress(0.0, text="Initializing video tracker...")
 
-    summary = st.session_state.get("last_summary")
-    if summary is not None:
-        st.divider()
-        st.subheader("Annotated Output & Metrics")
-        out_col1, out_col2 = st.columns([2, 1])
-        with out_col1:
-            if summary.media_type == "image" and summary.annotated_media_path:
-                st.image(summary.annotated_media_path, caption="Annotated Image")
-            elif summary.media_type == "video" and summary.annotated_media_path:
-                st.video(summary.annotated_media_path)
-        with out_col2:
-            if summary.shape_stats:
-                stats_df = pd.DataFrame([s.model_dump() for s in summary.shape_stats])
-                st.dataframe(stats_df, use_container_width=True)
-            if summary.csv_path and Path(summary.csv_path).is_file():
-                csv_bytes = Path(summary.csv_path).read_bytes()
-                st.download_button(
-                    "Download Events CSV",
-                    data=csv_bytes,
-                    file_name=f"pratima_{summary.run_id}_events.csv",
-                    mime="text/csv",
+                            def _on_progress(done: int, total: int, msg_txt: str) -> None:
+                                frac = min(1.0, max(0.0, done / float(max(1, total))))
+                                prog_bar.progress(frac, text=msg_txt)
+
+                            with st.status("Tracking video & evaluating shapes", type="step"):
+                                summary = pipeline.run_video(
+                                    media_path,
+                                    action,
+                                    shapes,
+                                    prompt_text=prompt,
+                                    max_video_width=max_width,
+                                    progress_callback=_on_progress,
+                                )
+                            st.session_state.last_run_id = summary.run_id
+                            st.session_state.last_summary = summary
+                            step_records.append(
+                                {
+                                    "label": f"Tracked {summary.frames_processed} frames ({summary.backend_used})",
+                                    "detail": f"{summary.total_detections} detections, {summary.total_unique_tracks} unique tracks in {summary.elapsed_s}s",
+                                }
+                            )
+                            reply = (
+                                f"Processed **{summary.frames_processed}** frames in **{summary.elapsed_s}s** "
+                                f"(run `{summary.run_id}`, `{summary.backend_used}`): "
+                                f"**{summary.total_detections}** detections, **{summary.total_unique_tracks}** unique tracks."
+                            )
+                        else:
+                            reply = "Unsupported action."
+
+                        total_sec = round(time.perf_counter() - t0, 1)
+                        status.update(label=f"Completed in {total_sec}s", state="complete")
+                    except Exception as exc:
+                        total_sec = round(time.perf_counter() - t0, 1)
+                        status.update(label=f"Failed after {total_sec}s", state="error")
+                        reply = f"**Error:** {exc}"
+
+                st.markdown(reply)
+
+            st.session_state.messages.append(
+                {
+                    "role": "assistant",
+                    "content": reply,
+                    "steps": step_records,
+                    "seconds": total_sec,
+                }
+            )
+            st.rerun()
+
+summary = st.session_state.get("last_summary")
+if summary is not None:
+    st.divider()
+    st.subheader("Annotated output & metrics")
+    st.success(
+        f"Run `{summary.run_id}` finished in {summary.elapsed_s}s using `{summary.backend_used}` — "
+        f"{summary.frames_processed or 1} frames processed, {summary.total_detections} detections, "
+        f"{summary.total_unique_tracks} unique tracks.",
+        icon=":material/check_circle:",
+    )
+    for warn in summary.warnings:
+        st.warning(warn)
+
+    out_col1, out_col2 = st.columns([2, 1])
+    with out_col1:
+        if summary.media_type == "image" and summary.annotated_media_path:
+            img_path = Path(summary.annotated_media_path)
+            if img_path.is_file():
+                st.image(
+                    img_path.read_bytes(),
+                    caption="Annotated image output",
+                    alt="Annotated image showing detected object boxes and drawn shapes",
+                    width="stretch",
                 )
+        elif summary.media_type == "video" and summary.annotated_media_path:
+            vid_path = Path(summary.annotated_media_path)
+            if vid_path.is_file() and vid_path.stat().st_size > 128:
+                st.video(
+                    vid_path.read_bytes(),
+                    format="video/mp4",
+                    alt="Annotated video showing tracked objects and spatial counters",
+                )
+            else:
+                st.warning("Annotated video output is empty or missing.")
+    with out_col2:
+        if summary.shape_stats:
+            stats_df = pd.DataFrame([s.model_dump() for s in summary.shape_stats])
+            st.dataframe(stats_df, width="stretch")
+        else:
+            st.info("No shapes were drawn; showing raw detections/tracks.")
 
+        events_rows = pipeline.store.get_run_events(summary.run_id, limit=50)
+        if events_rows:
+            st.caption("Recent crossing & zone events")
+            st.dataframe(pd.DataFrame(events_rows), width="stretch")
 
-if __name__ == "__main__":
-    main()
+        if summary.csv_path and Path(summary.csv_path).is_file():
+            csv_bytes = Path(summary.csv_path).read_bytes()
+            st.download_button(
+                "Download events CSV",
+                data=csv_bytes,
+                file_name=f"pratima_{summary.run_id}_events.csv",
+                mime="text/csv",
+                width="stretch",
+            )

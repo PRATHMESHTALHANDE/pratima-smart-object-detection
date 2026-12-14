@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -328,20 +330,67 @@ class VisionPipeline:
         action: TrackVideoAction,
         shapes: list[DrawnShape],
         prompt_text: str = "",
+        max_video_width: int = 1280,
+        progress_callback: Callable[[int, int, str], None] | None = None,
     ) -> RunSummary:
+        t_start = time.perf_counter()
         run_id = uuid.uuid4().hex[:12]
         run_dir = self.output_dir / run_id
         run_dir.mkdir(parents=True, exist_ok=True)
-        vpath = Path(video_path)
+        orig_vpath = Path(video_path)
+        vpath = orig_vpath
 
-        _, fps, width, height = read_oriented_first_frame(vpath)
+        _, fps, width, height = read_oriented_first_frame(orig_vpath)
+        cap_meta = cv2.VideoCapture(str(orig_vpath))
+        try:
+            raw_frame_count = max(1, int(cap_meta.get(cv2.CAP_PROP_FRAME_COUNT) or 1))
+        finally:
+            cap_meta.release()
+
+        expected_steps = max(1, (raw_frame_count + action.stride - 1) // action.stride)
+        if progress_callback:
+            progress_callback(0, expected_steps, "Preparing video & loading vision model...")
+
+        # Downscale oversized (>1280px, e.g., 4K) videos into a temp working clip for fast CPU/4GB I/O
+        if max_video_width > 0 and width > max_video_width:
+            scale = max_video_width / float(width)
+            new_w = max_video_width if max_video_width % 2 == 0 else max_video_width - 1
+            new_h = max(2, int(round(height * scale)))
+            if new_h % 2 != 0:
+                new_h -= 1
+            ffmpeg_exe = shutil.which("ffmpeg")
+            scaled_path = run_dir / "scaled_input.mp4"
+            if ffmpeg_exe:
+                proc = subprocess.run(
+                    [
+                        ffmpeg_exe,
+                        "-y",
+                        "-i",
+                        str(orig_vpath),
+                        "-vf",
+                        f"scale={new_w}:{new_h}",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "ultrafast",
+                        "-crf",
+                        "20",
+                        str(scaled_path),
+                    ],
+                    capture_output=True,
+                    text=True,
+                )
+                if proc.returncode == 0 and scaled_path.is_file():
+                    vpath = scaled_path
+                    width, height = new_w, new_h
+
         backend = self.select_backend(action.backend, "video", action.prompt_free)
         selected_shapes = [s for s in shapes if not action.shape_ids or s.id in action.shape_ids]
         geom = GeometryEngine(selected_shapes, frame_w=width, frame_h=height)
 
         self.store.create_run(
             run_id=run_id,
-            media_path=str(vpath),
+            media_path=str(orig_vpath),
             backend_name=backend.name,
             tier=self.hardware.recommended_tier,
             prompt=prompt_text,
@@ -358,6 +407,7 @@ class VisionPipeline:
         track_classes: dict[int, str] = {}
         records: list[_FrameRecord] = []
         total_dets = 0
+        frames_processed = 0
         last_frame_idx = 0
         last_ts = 0.0
 
@@ -377,6 +427,7 @@ class VisionPipeline:
                 tracker_type=action.tracker,
                 prompt_free=action.prompt_free,
             ):
+                frames_processed += 1
                 last_frame_idx = fd.frame_idx
                 last_ts = fd.timestamp_s
                 dets = fd.detections
@@ -411,8 +462,20 @@ class VisionPipeline:
                     annotated = geom.annotate(self._annotate_detections(fd.frame_bgr, dets))
                     if writer is not None:
                         writer.write(annotated)
+
+                if progress_callback:
+                    progress_callback(
+                        min(frames_processed, expected_steps),
+                        expected_steps,
+                        f"Tracking frame {frames_processed}/{expected_steps} "
+                        f"({total_dets} detections, {len(track_classes)} tracks)...",
+                    )
         finally:
             if writer is not None:
+                if progress_callback:
+                    progress_callback(
+                        expected_steps, expected_steps, "Finalizing H.264 output video..."
+                    )
                 writer.close()
 
         for tid, cls_name in track_classes.items():
@@ -429,6 +492,12 @@ class VisionPipeline:
         reported_dets = total_dets
 
         if action.attribute_filter:
+            if progress_callback:
+                progress_callback(
+                    expected_steps,
+                    expected_steps,
+                    f"Verifying '{action.attribute_filter}' via Ollama vision...",
+                )
             verdicts = verify_track_attributes(best_crop, action.attribute_filter, self.ollama)
             if self.ollama is None:
                 warnings.append("Ollama offline; attribute filter kept base-class tracks.")
@@ -482,6 +551,9 @@ class VisionPipeline:
         flushed = geom.finalize(last_frame_idx, last_ts)
         self.store.append_events(run_id, flushed)
         csv_path = self.store.export_events_csv(run_id, run_dir / "events.csv")
+        if vpath != orig_vpath and vpath.is_file():
+            vpath.unlink(missing_ok=True)
+        elapsed_s = round(time.perf_counter() - t_start, 2)
 
         return RunSummary(
             run_id=run_id,
@@ -490,6 +562,8 @@ class VisionPipeline:
             tier_used=self.hardware.recommended_tier,
             total_unique_tracks=reported_tracks,
             total_detections=reported_dets,
+            frames_processed=frames_processed,
+            elapsed_s=elapsed_s,
             shape_stats=geom.get_stats(),
             annotated_media_path=str(out_video),
             csv_path=str(csv_path),
