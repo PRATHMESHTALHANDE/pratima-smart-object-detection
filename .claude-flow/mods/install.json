@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "installedAt": "2026-12-14T16:54:24.004Z",
+  "files": {
+    "C:\\Users\\roari\\Downloads\\AI Projects\\Pratima - Smart Object Detection Tool\\.claude\\settings.json": {
+      "plugins": [
+        "ruflo-mods@ruflo",
+        "ruflo-swarm@ruflo",
+        "ruflo-console@ruflo",
+        "ruflo-protector@ruflo"
+      ],
+      "marketplace": true,
+      "env": true,
+      "claudeInstalled": [
+        "ruflo-mods@ruflo",
+        "ruflo-swarm@ruflo",
+        "ruflo-console@ruflo",
+        "ruflo-protector@ruflo"
+      ]
+    }
+  }
+}

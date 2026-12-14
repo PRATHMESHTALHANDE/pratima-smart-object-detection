@@ -1,0 +1,185 @@
+"""Intent planner converting chat + drawn shapes into typed AgentAction schemas."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Literal
+
+from pratima.agent.ollama_client import OllamaClientWrapper
+from pratima.schemas import (
+    AgentAction,
+    DetectImageAction,
+    DirectionFilter,
+    DrawnShape,
+    QueryEventsAction,
+    TrackerChoice,
+    TrackVideoAction,
+)
+
+PLANNER_SYSTEM_PROMPT = """You are Pratima's spatial vision planner.
+Convert the user's message and the currently drawn shapes into ONE JSON object matching one of:
+1) {"action":"detect_image","classes":["cat"],"prompt_free":false,"attribute_filter":null,"shape_ids":[],"backend":"auto","conf":0.25}
+2) {"action":"track_video","classes":["car"],"prompt_free":false,"attribute_filter":"red","direction_filter":"left","shape_ids":["line_1"],"tracker":"bytetrack","backend":"auto","stride":1,"conf":0.25}
+3) {"action":"query_events","question":"how many trucks crossed in the first minute?"}
+
+Rules:
+- For "all objects" / "everything", set "prompt_free": true and "classes": [].
+- For color/clothing/attribute phrases like "red car" or "person with helmet", put the base noun ("car", "person") in "classes" and put the modifier ("red", "with helmet") in "attribute_filter".
+- If the user mentions moving/handheld camera, set "tracker": "botsort"; otherwise "bytetrack".
+- If media_type is "video" and the user asks about counts/history from an already completed run (e.g. "how many crossed in the first minute?"), choose "query_events".
+- Output valid JSON only."""
+
+
+def fallback_parse_request(
+    message: str,
+    media_type: Literal["image", "video"],
+    shapes: list[DrawnShape],
+    has_prior_run: bool = False,
+) -> AgentAction:
+    """Deterministic keyword parser used if Ollama is unreachable."""
+    text = message.strip()
+    lower = text.lower()
+    shape_ids = [s.id for s in shapes]
+
+    if (
+        has_prior_run
+        and any(
+            kw in lower
+            for kw in ("first ", "minute", "second", "average", "dwell", "how many ", "list ")
+        )
+        and not any(kw in lower for kw in ("track", "detect", "re-run", "rerun"))
+    ):
+        return QueryEventsAction(question=text)
+
+    prompt_free = any(
+        phrase in lower for phrase in ("all objects", "everything", "anything", "every object")
+    )
+
+    direction: DirectionFilter = "any"
+    for cand in ("left", "right", "up", "down"):
+        if re.search(rf"\b{cand}\b", lower):
+            direction = cand  # type: ignore[assignment]
+            break
+    if direction == "any":
+        if re.search(r"\b(?:going in|entering|incoming|moving in|cross in)\b", lower):
+            direction = "in"
+        elif re.search(r"\b(?:going out|exiting|outgoing|moving out|cross out)\b", lower):
+            direction = "out"
+
+    tracker: TrackerChoice = (
+        "botsort"
+        if any(w in lower for w in ("moving camera", "handheld", "panning", "drone"))
+        else "bytetrack"
+    )
+
+    color_words = ("red", "blue", "green", "white", "black", "yellow", "orange", "silver")
+    found_attr = next((c for c in color_words if re.search(rf"\b{c}\b", lower)), None)
+
+    stop_words = {
+        "detect",
+        "find",
+        "count",
+        "track",
+        "show",
+        "all",
+        "objects",
+        "object",
+        "everything",
+        "anything",
+        "passing",
+        "crossing",
+        "that",
+        "this",
+        "the",
+        "a",
+        "an",
+        "in",
+        "on",
+        "image",
+        "photo",
+        "video",
+        "line",
+        "zone",
+        "polygon",
+        "box",
+        "circle",
+        "curve",
+        "going",
+        "moving",
+        "left",
+        "right",
+        "up",
+        "down",
+        "out",
+        "and",
+        "of",
+        "with",
+        *color_words,
+    }
+    tokens = re.findall(r"[a-zA-Z]+", lower)
+    classes: list[str] = []
+    if not prompt_free:
+        for tok in tokens:
+            if tok not in stop_words and len(tok) > 1:
+                singular = (
+                    tok[:-1]
+                    if tok.endswith("s") and len(tok) > 3 and not tok.endswith("ss")
+                    else tok
+                )
+                if singular not in classes:
+                    classes.append(singular)
+        classes = classes[:5]
+        if not classes:
+            prompt_free = True
+
+    if media_type == "image":
+        return DetectImageAction(
+            classes=classes,
+            prompt_free=prompt_free,
+            attribute_filter=found_attr,
+            shape_ids=shape_ids,
+        )
+
+    return TrackVideoAction(
+        classes=classes,
+        prompt_free=prompt_free,
+        attribute_filter=found_attr,
+        direction_filter=direction,
+        shape_ids=shape_ids,
+        tracker=tracker,
+    )
+
+
+def plan_user_request(
+    message: str,
+    media_type: Literal["image", "video"],
+    shapes: list[DrawnShape],
+    has_prior_run: bool = False,
+    client: OllamaClientWrapper | None = None,
+) -> AgentAction:
+    """Route user message through Ollama qwen3.5:4b with safe fallback."""
+    if client is None:
+        return fallback_parse_request(message, media_type, shapes, has_prior_run=has_prior_run)
+
+    payload = {
+        "media_type": media_type,
+        "has_prior_run": has_prior_run,
+        "drawn_shapes": [{"id": s.id, "type": s.type} for s in shapes],
+        "user_message": message,
+    }
+    try:
+        raw = client.chat_json(PLANNER_SYSTEM_PROMPT, json.dumps(payload))
+        action_name = raw.get("action")
+        if action_name == "query_events":
+            return QueryEventsAction.model_validate(raw)
+        if media_type == "image" and action_name in {"detect_image", "track_video"}:
+            raw_copy = {**raw, "action": "detect_image"}
+            return DetectImageAction.model_validate(raw_copy)
+        if media_type == "video" and action_name in {"track_video", "detect_image"}:
+            raw_copy = {**raw, "action": "track_video"}
+            return TrackVideoAction.model_validate(raw_copy)
+    except Exception:
+        pass
+
+    return fallback_parse_request(message, media_type, shapes, has_prior_run=has_prior_run)

@@ -1,0 +1,15 @@
+title = "Pratima Secret Scanning Rules"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Allowlist safe template placeholders and unit test dummy fixtures only"
+paths = [
+  '''\.env\.example$''',
+  '''tests/fixtures/.*''',
+]
+regexes = [
+  '''DUMMY_[A-Z0-9_]+''',
+  '''EXAMPLE_[A-Z0-9_]+''',
+]

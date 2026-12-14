@@ -1,0 +1,84 @@
+# Python & Environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Secrets & Credentials (NEVER COMMIT)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.secret
+*secrets*.json
+*secrets*.yaml
+*secrets*.yml
+*credentials*.json
+hf_token*
+.huggingface/
+
+# Model Weights & Large Binary Artifacts (anchored dirs + weight extensions)
+/weights/
+/models/
+*.pt
+*.pth
+*.onnx
+*.gguf
+*.safetensors
+*.bin
+*.ckpt
+
+# Local Media, Outputs & Databases
+/outputs/
+/runs/
+/data/local/
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.db
+*.sqlite
+*.sqlite3
+*.csv
+!tests/fixtures/*.csv
+
+# Ruflo / Swarm Transient State
+.ruflo/cache/
+.ruflo/logs/
+.ruflo/*.db
+.claude-flow/data/
+.claude-flow/logs/
+.claude-flow/sessions/
+.claude-flow/neural/
+.claude-flow/console/
+.claude-flow/*.log
+.claude-flow/*.tmp
+.claude/settings.local.json
+*.bak-*
+.swarm/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Ruflo local secrets and runtime data
+.env.local
+.env.*.local
+.claude-flow/data/
+.claude-flow/logs/
+.claude-flow/sessions/
