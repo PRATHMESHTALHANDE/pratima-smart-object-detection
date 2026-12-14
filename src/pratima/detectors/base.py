@@ -64,10 +64,13 @@ def release_gpu_memory() -> None:
     """Trigger Python GC and CUDA cache flush when torch is installed."""
     gc.collect()
     if importlib.util.find_spec("torch") is not None:
-        import torch
+        try:
+            import torch
 
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except OSError:
+            pass
 
 
 def create_tracker(tracker_type: TrackerChoice, frame_rate: float, conf: float = 0.25) -> Any:

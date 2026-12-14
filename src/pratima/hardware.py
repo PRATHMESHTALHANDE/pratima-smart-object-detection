@@ -86,7 +86,16 @@ def _probe_torch() -> dict[str, Any]:
             "vram_gib": 0.0,
         }
 
-    import torch
+    try:
+        import torch
+    except OSError:
+        return {
+            "torch_version": "0.0.0",
+            "cuda_available": False,
+            "cuda_version": None,
+            "gpu_name": None,
+            "vram_gib": 0.0,
+        }
 
     cuda_ok = bool(torch.cuda.is_available())
     gpu_name: str | None = None

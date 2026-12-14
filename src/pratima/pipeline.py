@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shutil
+import subprocess
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,7 +57,7 @@ def _save_padded_crop(
 
 
 class _H264VideoWriter:
-    """Writes browser-compatible H.264 MP4 via PyAV (even dims) with OpenCV fallback."""
+    """Writes browser-compatible H.264 MP4 via PyAV, or OpenCV + system ffmpeg fallback."""
 
     def __init__(self, out_path: Path, fps: float, width: int, height: int) -> None:
         self.out_path = out_path
@@ -65,6 +67,7 @@ class _H264VideoWriter:
         self._av_container: Any = None
         self._av_stream: Any = None
         self._cv_writer: Any = None
+        self._cv_raw_path: Path | None = None
 
         try:
             import av
@@ -80,8 +83,11 @@ class _H264VideoWriter:
                 self._av_container.close()
                 self._av_container = None
                 self._av_stream = None
+            ffmpeg_exe = shutil.which("ffmpeg")
+            target = out_path.with_name(f"{out_path.stem}_raw.mp4") if ffmpeg_exe else out_path
+            self._cv_raw_path = target if ffmpeg_exe else None
             fourcc = cv2.VideoWriter_fourcc(*"mp4v")
-            self._cv_writer = cv2.VideoWriter(str(out_path), fourcc, max(1.0, fps), (width, height))
+            self._cv_writer = cv2.VideoWriter(str(target), fourcc, max(1.0, fps), (width, height))
 
     def write(self, frame_bgr: np.ndarray) -> None:
         if self._av_container is not None and self._av_stream is not None:
@@ -114,6 +120,34 @@ class _H264VideoWriter:
         if self._cv_writer is not None:
             self._cv_writer.release()
             self._cv_writer = None
+            if self._cv_raw_path is not None and self._cv_raw_path.is_file():
+                ffmpeg_exe = shutil.which("ffmpeg")
+                if ffmpeg_exe:
+                    proc = subprocess.run(
+                        [
+                            ffmpeg_exe,
+                            "-y",
+                            "-i",
+                            str(self._cv_raw_path),
+                            "-vf",
+                            "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                            "-c:v",
+                            "libx264",
+                            "-pix_fmt",
+                            "yuv420p",
+                            "-movflags",
+                            "+faststart",
+                            str(self.out_path),
+                        ],
+                        capture_output=True,
+                        text=True,
+                    )
+                    if proc.returncode == 0 and self.out_path.is_file():
+                        self._cv_raw_path.unlink(missing_ok=True)
+                    else:
+                        self._cv_raw_path.replace(self.out_path)
+                else:
+                    self._cv_raw_path.replace(self.out_path)
 
 
 class VisionPipeline:
