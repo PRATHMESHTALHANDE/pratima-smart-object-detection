@@ -34,6 +34,19 @@ class HardwareProfile:
     sam31_block_reason: str | None
     recommended_tier: TierName
     ollama_num_gpu: int
+    dml_available: bool = False
+
+
+def _probe_directml() -> bool:
+    """Check whether onnxruntime DirectML GPU execution provider is available."""
+    if importlib.util.find_spec("onnxruntime") is None:
+        return False
+    try:
+        import onnxruntime as ort
+
+        return "DmlExecutionProvider" in ort.get_available_providers()
+    except Exception:
+        return False
 
 
 def parse_version_tuple(version_str: str | None, parts: int = 2) -> tuple[int, ...]:
@@ -177,6 +190,7 @@ def detect_hardware(
 
     raw_num_gpu = (os.getenv("OLLAMA_NUM_GPU") or "0").strip()
     ollama_num_gpu = 0 if recommended in {"tier1_cpu", "tier2_4gb"} else int(raw_num_gpu or "0")
+    dml_ok = _probe_directml() if torch_probe is None else bool(probe.get("dml_available", False))
 
     return HardwareProfile(
         device=device,
@@ -189,4 +203,5 @@ def detect_hardware(
         sam31_block_reason=sam31_reason,
         recommended_tier=recommended,
         ollama_num_gpu=ollama_num_gpu,
+        dml_available=dml_ok,
     )

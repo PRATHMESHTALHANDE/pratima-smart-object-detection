@@ -21,6 +21,7 @@ from pratima.detectors.base import BaseVisionBackend, ModelManager
 from pratima.detectors.grounding_dino_backend import GroundingDINOBackend
 from pratima.detectors.motion_fallback import MotionFallbackBackend
 from pratima.detectors.sam31_backend import SAM31Backend
+from pratima.detectors.yolo_dml_backend import YOLODmlBackend, is_coco_subset
 from pratima.detectors.yoloe_backend import YOLOEBackend
 from pratima.geometry.coordinates import read_oriented_first_frame, read_oriented_image
 from pratima.geometry.zones import GeometryEngine
@@ -177,12 +178,17 @@ class VisionPipeline:
         choice: BackendChoice,
         media_type: str,
         prompt_free: bool,
+        classes: list[str] | None = None,
     ) -> BaseVisionBackend:
         if choice in self._custom_backends:
             return self.model_manager.activate(self._custom_backends[choice])
 
         device = self.hardware.device
         resolved = choice
+        dml_ready = (
+            self.hardware.dml_available
+            or (self.weights_dir / YOLODmlBackend.DEFAULT_ONNX).is_file()
+        )
         if resolved == "auto":
             if (
                 self.hardware.recommended_tier == "tier3_sam31"
@@ -192,6 +198,8 @@ class VisionPipeline:
                 resolved = "sam31"
             elif prompt_free:
                 resolved = "yoloe_pf"
+            elif dml_ready and is_coco_subset(classes or []):
+                resolved = "yolo_dml"
             elif media_type == "image" and self.hardware.recommended_tier == "tier1_cpu":
                 resolved = "grounding_dino"
             else:
@@ -201,6 +209,8 @@ class VisionPipeline:
             backend: BaseVisionBackend = SAM31Backend(
                 hardware=self.hardware, weights_dir=self.weights_dir
             )
+        elif resolved == "yolo_dml":
+            backend = YOLODmlBackend(weights_dir=self.weights_dir)
         elif resolved == "grounding_dino":
             backend = GroundingDINOBackend(device=device)
         elif resolved == "motion":
@@ -249,7 +259,9 @@ class VisionPipeline:
 
         img_bgr = read_oriented_image(image_path)
         h, w = img_bgr.shape[:2]
-        backend = self.select_backend(action.backend, "image", action.prompt_free)
+        backend = self.select_backend(
+            action.backend, "image", action.prompt_free, classes=action.classes
+        )
         detections = backend.detect_image(
             img_bgr, classes=action.classes, conf=action.conf, prompt_free=action.prompt_free
         )
@@ -384,7 +396,9 @@ class VisionPipeline:
                     vpath = scaled_path
                     width, height = new_w, new_h
 
-        backend = self.select_backend(action.backend, "video", action.prompt_free)
+        backend = self.select_backend(
+            action.backend, "video", action.prompt_free, classes=action.classes
+        )
         selected_shapes = [s for s in shapes if not action.shape_ids or s.id in action.shape_ids]
         crossing_thresh = 1 if action.stride > 1 else 2
         geom = GeometryEngine(
@@ -498,16 +512,38 @@ class VisionPipeline:
         reported_dets = total_dets
 
         if action.attribute_filter:
+            # If shapes are drawn, only VLM-verify tracks that actually cross/enter a shape
+            crops_to_verify = best_crop
+            if selected_shapes:
+                probe_geom = GeometryEngine(
+                    selected_shapes,
+                    frame_w=width,
+                    frame_h=height,
+                    minimum_crossing_threshold=crossing_thresh,
+                )
+                candidate_ids: set[int] = set()
+                for rec in records:
+                    for ev in probe_geom.step(
+                        rec.frame_idx,
+                        rec.timestamp_s,
+                        rec.detections,
+                        direction_filter=action.direction_filter,
+                    ):
+                        candidate_ids.add(ev.tracker_id)
+                crops_to_verify = {tid: p for tid, p in best_crop.items() if tid in candidate_ids}
+
             if progress_callback:
                 progress_callback(
                     expected_steps,
                     expected_steps,
-                    f"Verifying '{action.attribute_filter}' via Ollama vision...",
+                    f"Verifying '{action.attribute_filter}' on {len(crops_to_verify)} candidate tracks via Ollama...",
                 )
-            verdicts = verify_track_attributes(best_crop, action.attribute_filter, self.ollama)
+            verdicts = verify_track_attributes(
+                crops_to_verify, action.attribute_filter, self.ollama
+            )
             if self.ollama is None:
                 warnings.append("Ollama offline; attribute filter kept base-class tracks.")
-            if len(best_crop) > 25:
+            if len(crops_to_verify) > 25:
                 warnings.append("Tracked object count exceeded max_crops=25 VLM verification cap.")
             allowed_ids: set[int] = set()
             for tid, (matched, rationale) in verdicts.items():

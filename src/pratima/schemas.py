@@ -9,7 +9,11 @@ from pydantic import BaseModel, Field, model_validator
 ShapeType = Literal["line", "polygon", "rect", "circle", "freehand"]
 DirectionFilter = Literal["any", "in", "out", "left", "right", "up", "down"]
 TrackerChoice = Literal["bytetrack", "botsort"]
-BackendChoice = Literal["auto", "yoloe", "yoloe_pf", "grounding_dino", "sam31", "motion"]
+BackendChoice = Literal[
+    "auto", "yolo_dml", "yoloe", "yoloe_pf", "grounding_dino", "sam31", "motion"
+]
+
+NULL_ATTRIBUTE_PLACEHOLDERS = {"any", "all", "none", "null", "everything", ""}
 
 CLASS_SYNONYMS: dict[str, str] = {
     "people": "person",
@@ -47,7 +51,17 @@ def normalize_classes(raw_classes: list[str]) -> list[str]:
 def _drop_null_defaults(data: Any, nullable_keep: set[str]) -> Any:
     if not isinstance(data, dict):
         return data
-    return {k: v for k, v in data.items() if v is not None or k in nullable_keep}
+    cleaned: dict[str, Any] = {}
+    for k, v in data.items():
+        if (
+            k == "attribute_filter"
+            and isinstance(v, str)
+            and v.strip().lower() in NULL_ATTRIBUTE_PLACEHOLDERS
+        ):
+            cleaned[k] = None
+        elif v is not None or k in nullable_keep:
+            cleaned[k] = v
+    return cleaned
 
 
 class NormalizedPoint(BaseModel):

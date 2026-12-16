@@ -134,6 +134,19 @@ def test_planner_ignores_preposition_in_and_enforces_media_type() -> None:
     assert isinstance(fb_people, TrackVideoAction)
     assert fb_people.classes == ["person"]
 
+    # Coerce placeholder attribute_filter="any" -> None
+    any_attr_llm = _FakeOllamaClient(
+        json_reply={
+            "action": "track_video",
+            "classes": ["car"],
+            "attribute_filter": "any",
+            "shape_ids": ["line_1"],
+        }
+    )
+    cleaned = plan_user_request("Track cars in this video", "video", [line], client=any_attr_llm)  # type: ignore[arg-type]
+    assert isinstance(cleaned, TrackVideoAction)
+    assert cleaned.attribute_filter is None
+
 
 def test_readonly_sqlite_blocks_mutations(tmp_path: Path) -> None:
     store = EventStore(tmp_path / "events.sqlite")

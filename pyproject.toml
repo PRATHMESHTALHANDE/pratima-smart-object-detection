@@ -23,6 +23,9 @@ dependencies = [
   "pandas>=2.2.0",
   "pydantic>=2.9.0",
   "ollama>=0.4.0",
+  "onnx>=1.16.0",
+  "onnxruntime-directml>=1.20.0; sys_platform == 'win32'",
+  "onnxruntime>=1.20.0; sys_platform != 'win32'",
   "streamlit>=1.41.0",
   "streamlit-drawable-konva>=0.1.0",
 ]

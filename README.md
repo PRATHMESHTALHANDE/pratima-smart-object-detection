@@ -37,7 +37,8 @@ Pratima inspects GPU VRAM (in GiB), Python, PyTorch, CUDA, and local Hugging Fac
 |---|---|---|---|
 | **Spatial Geometry & Annotations** | [`roboflow/supervision >= 0.32.0`](https://github.com/roboflow/supervision) | `Detections`, `LineZone`, `PolygonZone`, annotators | MIT |
 | **Multi-Object Tracking** | [`roboflow/trackers`](https://github.com/roboflow/trackers) | `ByteTrackTracker` (fixed cam), `BoTSORTTracker` (moving cam) | Apache-2.0 |
-| **Fast Open-Vocab Detector** | [`ultralytics`](https://github.com/ultralytics/ultralytics) (`yoloe-26s-seg.pt`, `-pf.pt`) | Real-time text/visual/prompt-free detection & masks | AGPL-3.0 *(optional swap to Grounding DINO for Apache-2.0)* |
+| **Fast Open-Vocab Detector** | [`ultralytics`](https://github.com/ultralytics/ultralytics) (`yoloe-26s-seg.pt`, `-pf.pt`) | Open-vocab text/visual/prompt-free detection & masks | AGPL-3.0 *(optional swap to Grounding DINO for Apache-2.0)* |
+| **High-Accuracy GPU Fast Path** | `YOLO11m` (`yolo11m.onnx` + `onnxruntime-directml`) | High-recall COCO-80 detection on Windows DirectML GPU (~36 FPS on RTX 3050) | AGPL-3.0 (export) / MIT (ORT) |
 | **Phrase-Rich Photo Detector** | [`IDEA-Research/grounding-dino-tiny`](https://huggingface.co/IDEA-Research/grounding-dino-tiny) | High-accuracy zero-shot phrase detection on images | Apache-2.0 |
 | **Fixed-Cam Motion Fallback** | `opencv-python-headless` (`MOG2`) | Class-agnostic moving object fallback | Apache-2.0 |
 | **Optional High-VRAM Video Tracker** | [`facebook/sam3.1`](https://huggingface.co/facebook/sam3.1) | Text-prompted video masks + Object Multiplex tracking | Meta SAM License (Gated) |

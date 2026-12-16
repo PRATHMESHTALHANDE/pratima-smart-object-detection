@@ -73,13 +73,16 @@ def release_gpu_memory() -> None:
             pass
 
 
-def create_tracker(tracker_type: TrackerChoice, frame_rate: float, conf: float = 0.25) -> Any:
-    """Instantiate a tracker from roboflow/trackers aligned with detector conf threshold."""
+def create_tracker(
+    tracker_type: TrackerChoice, frame_rate: float, conf: float = 0.25, stride: int = 1
+) -> Any:
+    """Instantiate a tracker from roboflow/trackers aligned with detector conf and stride."""
     import trackers
 
     fps = max(1, int(round(frame_rate)))
     act_thresh = max(0.15, min(0.55, conf))
     high_thresh = max(act_thresh + 0.05, min(0.65, conf + 0.10))
+    min_frames = 1 if stride > 1 else 2
 
     if tracker_type == "botsort" and hasattr(trackers, "BoTSORTTracker"):
         try:
@@ -87,6 +90,7 @@ def create_tracker(tracker_type: TrackerChoice, frame_rate: float, conf: float =
                 frame_rate=fps,
                 track_activation_threshold=act_thresh,
                 high_conf_det_threshold=high_thresh,
+                minimum_consecutive_frames=min_frames,
             )
         except TypeError:
             return trackers.BoTSORTTracker()
@@ -97,6 +101,7 @@ def create_tracker(tracker_type: TrackerChoice, frame_rate: float, conf: float =
                 frame_rate=fps,
                 track_activation_threshold=act_thresh,
                 high_conf_det_threshold=high_thresh,
+                minimum_consecutive_frames=min_frames,
             )
         except TypeError:
             return trackers.ByteTrackTracker()

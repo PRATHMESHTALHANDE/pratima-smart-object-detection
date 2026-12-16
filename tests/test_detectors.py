@@ -97,3 +97,34 @@ def test_tracker_drops_negative_ids_and_activates_low_conf() -> None:
     for _ in range(3):
         tracked = update_tracker(tracker, det, frame)
     assert tracked.tracker_id is None or bool(np.all(tracked.tracker_id >= 0))
+
+
+def test_coco_subset_and_dml_auto_routing(tmp_path: Path) -> None:
+    from pratima.detectors.yolo_dml_backend import is_coco_subset
+    from pratima.pipeline import VisionPipeline
+
+    assert is_coco_subset(["person", "car"]) is True
+    assert is_coco_subset(["forklift", "car"]) is False
+
+    hw_dml = HardwareProfile(
+        device="cpu",
+        gpu_name=None,
+        vram_gib=0.0,
+        python_version="3.12.10",
+        torch_version="2.15.0+cpu",
+        cuda_version=None,
+        sam31_ready=False,
+        sam31_block_reason="No CUDA",
+        recommended_tier="tier1_cpu",
+        ollama_num_gpu=0,
+        dml_available=True,
+    )
+    pipe = VisionPipeline(output_dir=tmp_path, weights_dir=tmp_path, hardware=hw_dml)
+    assert (
+        pipe.select_backend("auto", "video", prompt_free=False, classes=["person"]).name
+        == "yolo_dml"
+    )
+    assert (
+        pipe.select_backend("auto", "video", prompt_free=False, classes=["forklift"]).name
+        == "yoloe"
+    )

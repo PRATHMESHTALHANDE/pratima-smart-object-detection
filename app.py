@@ -135,8 +135,8 @@ with st.sidebar:
     st.header("Hardware & model tier")
     st.metric("Active tier", hw.recommended_tier)
     st.caption(
-        f"Device: `{hw.device}` | GPU: `{hw.gpu_name or 'None'}` "
-        f"({hw.vram_gib:.2f} GiB) | CUDA: `{hw.cuda_version or 'N/A'}`"
+        f"Device: `{hw.device}` | DirectML GPU: `{hw.dml_available}` | GPU: `{hw.gpu_name or 'None'}` "
+        f"({hw.vram_gib:.2f} GiB)"
     )
     if hw.sam31_ready:
         st.success("SAM 3.1 Multiplex ready (Tier 3)", icon=":material/check_circle:")
@@ -145,7 +145,7 @@ with st.sidebar:
 
     backend_override = st.selectbox(
         "Vision backend",
-        ["auto", "yoloe", "yoloe_pf", "grounding_dino", "motion", "sam31"],
+        ["auto", "yolo_dml", "yoloe", "yoloe_pf", "grounding_dino", "motion", "sam31"],
         index=0,
     )
     drawing_mode = st.selectbox(
@@ -154,9 +154,9 @@ with st.sidebar:
         index=0,
     )
     tracker_choice = st.selectbox("Tracker", ["bytetrack", "botsort"], index=0)
-    default_stride = 3 if hw.recommended_tier == "tier1_cpu" else 1
+    default_stride = 1 if (hw.dml_available or hw.device == "cuda") else 2
     stride = st.slider(
-        "Frame stride (higher = faster on CPU)",
+        "Frame stride (1 = every frame, higher = faster)",
         min_value=1,
         max_value=6,
         value=default_stride,

@@ -4,6 +4,7 @@ from pratima.detectors.base import BaseVisionBackend, FrameDetections, ModelMana
 from pratima.detectors.grounding_dino_backend import GroundingDINOBackend
 from pratima.detectors.motion_fallback import MotionFallbackBackend
 from pratima.detectors.sam31_backend import SAM31Backend
+from pratima.detectors.yolo_dml_backend import YOLODmlBackend
 from pratima.detectors.yoloe_backend import YOLOEBackend
 
 __all__ = [
@@ -13,5 +14,6 @@ __all__ = [
     "ModelManager",
     "MotionFallbackBackend",
     "SAM31Backend",
+    "YOLODmlBackend",
     "YOLOEBackend",
 ]
