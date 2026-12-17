@@ -104,3 +104,33 @@ def test_pipeline_image_and_video_smoke(tmp_path: Path) -> None:
     assert full_res.shape_stats[0].shape_id == "full_frame"
     assert full_res.shape_stats[0].in_count >= 1
     assert Path(full_res.annotated_media_path or "").is_file()
+
+
+def test_stitch_occluded_tracks_merges_same_box(tmp_path: Path) -> None:
+    from pratima.pipeline import _FrameRecord, _stitch_occluded_tracks
+
+    def _det(tid: int, box: list[float]) -> sv.Detections:
+        d = sv.Detections(
+            xyxy=np.asarray([box], dtype=np.float32),
+            confidence=np.asarray([0.9], dtype=np.float32),
+            class_id=np.asarray([0], dtype=np.int32),
+        )
+        d.tracker_id = np.asarray([tid], dtype=np.int32)
+        d.data["class_name"] = np.asarray(["car"], dtype=object)
+        return d
+
+    records = [
+        _FrameRecord(0, 0.0, _det(0, [100, 100, 200, 200])),
+        _FrameRecord(5, 0.2, _det(0, [102, 100, 202, 200])),
+        _FrameRecord(15, 0.6, _det(5, [104, 102, 204, 202])),
+        _FrameRecord(25, 1.0, _det(9, [400, 100, 500, 200])),
+    ]
+    track_classes = {0: "car", 5: "car", 9: "car"}
+    best_conf = {0: 0.85, 5: 0.92, 9: 0.88}
+    best_crop = {0: tmp_path / "c0.jpg", 5: tmp_path / "c5.jpg", 9: tmp_path / "c9.jpg"}
+
+    remap = _stitch_occluded_tracks(records, track_classes, best_conf, best_crop)
+    assert remap == {5: 0}
+    assert set(track_classes.keys()) == {0, 9}
+    assert best_conf[0] == 0.92
+    assert int(records[2].detections.tracker_id[0]) == 0  # type: ignore[index]

@@ -59,6 +59,81 @@ class _FrameRecord:
     detections: sv.Detections
 
 
+def _box_iou(a: np.ndarray, b: np.ndarray) -> float:
+    ix1, iy1 = max(float(a[0]), float(b[0])), max(float(a[1]), float(b[1]))
+    ix2, iy2 = min(float(a[2]), float(b[2])), min(float(a[3]), float(b[3]))
+    inter = max(0.0, ix2 - ix1) * max(0.0, iy2 - iy1)
+    area_a = max(0.0, float(a[2] - a[0])) * max(0.0, float(a[3] - a[1]))
+    area_b = max(0.0, float(b[2] - b[0])) * max(0.0, float(b[3] - b[1]))
+    union = area_a + area_b - inter
+    return inter / union if union > 0.0 else 0.0
+
+
+def _stitch_occluded_tracks(
+    records: list[_FrameRecord],
+    track_classes: dict[int, str],
+    best_conf: dict[int, float],
+    best_crop: dict[int, Path],
+    min_iou: float = 0.25,
+) -> dict[int, int]:
+    """Merge non-overlapping same-class tracks that re-appear at the same spatial box after occlusion."""
+    spans: dict[int, list[Any]] = {}
+    for rec in records:
+        dets = rec.detections
+        if dets.tracker_id is None:
+            continue
+        for i, raw_tid in enumerate(dets.tracker_id):
+            tid = int(raw_tid)
+            box = dets.xyxy[i]
+            if tid not in spans:
+                spans[tid] = [rec.frame_idx, rec.frame_idx, box, box]
+            else:
+                spans[tid][1] = rec.frame_idx
+                spans[tid][3] = box
+
+    remap: dict[int, int] = {}
+    for tid in sorted(spans, key=lambda t: spans[t][0]):
+        start_f, _, first_box, _ = spans[tid]
+        cls_name = track_classes.get(tid)
+        best_root: int | None = None
+        best_score = min_iou
+        for cand, (_, cand_end, _, cand_last_box) in spans.items():
+            if cand == tid or cand_end >= start_f:
+                continue
+            if track_classes.get(cand) != cls_name:
+                continue
+            score = _box_iou(cand_last_box, first_box)
+            if score >= best_score:
+                best_score = score
+                best_root = remap.get(cand, cand)
+        if best_root is not None:
+            remap[tid] = best_root
+            # Extend root span to cover merged tail for subsequent chained occlusions
+            spans[best_root][1] = max(spans[best_root][1], spans[tid][1])
+            spans[best_root][3] = spans[tid][3]
+
+    if not remap:
+        return remap
+
+    for rec in records:
+        dets = rec.detections
+        if dets.tracker_id is not None and len(dets.tracker_id) > 0:
+            dets.tracker_id = np.asarray(
+                [remap.get(int(t), int(t)) for t in dets.tracker_id], dtype=np.int32
+            )
+
+    for old_tid, root_tid in remap.items():
+        if best_conf.get(old_tid, 0.0) > best_conf.get(root_tid, 0.0):
+            best_conf[root_tid] = best_conf[old_tid]
+            if old_tid in best_crop:
+                best_crop[root_tid] = best_crop[old_tid]
+        track_classes.pop(old_tid, None)
+        best_conf.pop(old_tid, None)
+        best_crop.pop(old_tid, None)
+
+    return remap
+
+
 def _save_padded_crop(
     frame_bgr: np.ndarray, xyxy: np.ndarray, out_path: Path, pad_ratio: float = 0.05
 ) -> Path:
@@ -518,6 +593,9 @@ class VisionPipeline:
                     )
                 writer.close()
 
+        if action.attribute_filter and records:
+            _stitch_occluded_tracks(records, track_classes, best_conf, best_crop)
+
         for tid, cls_name in track_classes.items():
             self.store.upsert_tracked_object(
                 run_id=run_id,
@@ -564,13 +642,13 @@ class VisionPipeline:
                 ordered_crops,
                 action.attribute_filter,
                 self.ollama,
-                max_crops=30,
+                max_crops=50,
                 progress_callback=progress_callback,
             )
             if self.ollama is None:
                 warnings.append("Ollama offline; attribute filter kept base-class tracks.")
-            if len(ordered_crops) > 30:
-                warnings.append("Tracked object count exceeded max_crops=30 VLM verification cap.")
+            if len(ordered_crops) > 50:
+                warnings.append("Tracked object count exceeded max_crops=50 VLM verification cap.")
             allowed_ids: set[int] = set()
             for tid, (matched, rationale) in verdicts.items():
                 self.store.save_attribute_result(

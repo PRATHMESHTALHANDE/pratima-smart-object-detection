@@ -12,7 +12,7 @@ def verify_track_attributes(
     crops_by_tid: dict[int, Path],
     attribute_query: str,
     client: OllamaClientWrapper | None,
-    max_crops: int = 30,
+    max_crops: int = 50,
     progress_callback: Callable[[int, int, str], None] | None = None,
 ) -> dict[int, tuple[bool, str]]:
     """Evaluate an attribute phrase (e.g. 'red', 'wearing helmet') once per unique tracker_id."""
