@@ -374,19 +374,37 @@ if summary is not None:
         if summary.media_type == "image" and summary.annotated_media_path:
             img_path = Path(summary.annotated_media_path)
             if img_path.is_file():
+                img_bytes = img_path.read_bytes()
                 st.image(
-                    img_path.read_bytes(),
+                    img_bytes,
                     caption="Annotated image output",
                     alt="Annotated image showing detected object boxes and drawn shapes",
+                    width="stretch",
+                )
+                st.download_button(
+                    "Download annotated image (.png)",
+                    data=img_bytes,
+                    file_name=f"pratima_{summary.run_id}_annotated.png",
+                    mime="image/png",
+                    icon=":material/download:",
                     width="stretch",
                 )
         elif summary.media_type == "video" and summary.annotated_media_path:
             vid_path = Path(summary.annotated_media_path)
             if vid_path.is_file() and vid_path.stat().st_size > 128:
+                vid_bytes = vid_path.read_bytes()
                 st.video(
-                    vid_path.read_bytes(),
+                    vid_bytes,
                     format="video/mp4",
                     alt="Annotated video showing tracked objects and spatial counters",
+                )
+                st.download_button(
+                    "Download annotated video (.mp4)",
+                    data=vid_bytes,
+                    file_name=f"pratima_{summary.run_id}_annotated.mp4",
+                    mime="video/mp4",
+                    icon=":material/download:",
+                    width="stretch",
                 )
             else:
                 st.warning("Annotated video output is empty or missing.")
