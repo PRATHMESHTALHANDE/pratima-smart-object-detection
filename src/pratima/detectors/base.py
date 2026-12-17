@@ -82,11 +82,13 @@ def create_tracker(
     fps = max(1, int(round(frame_rate)))
     act_thresh = max(0.15, min(0.55, conf))
     high_thresh = max(act_thresh + 0.05, min(0.65, conf + 0.10))
-    min_frames = 1 if stride > 1 else 2
+    min_frames = 1 if stride > 1 else 3
+    lost_buffer = max(30, fps * 3)
 
     if tracker_type == "botsort" and hasattr(trackers, "BoTSORTTracker"):
         try:
             return trackers.BoTSORTTracker(
+                lost_track_buffer=lost_buffer,
                 frame_rate=fps,
                 track_activation_threshold=act_thresh,
                 high_conf_det_threshold=high_thresh,
@@ -98,6 +100,7 @@ def create_tracker(
     if hasattr(trackers, "ByteTrackTracker"):
         try:
             return trackers.ByteTrackTracker(
+                lost_track_buffer=lost_buffer,
                 frame_rate=fps,
                 track_activation_threshold=act_thresh,
                 high_conf_det_threshold=high_thresh,
