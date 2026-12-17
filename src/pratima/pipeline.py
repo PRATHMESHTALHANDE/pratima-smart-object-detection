@@ -60,7 +60,7 @@ class _FrameRecord:
 
 
 def _save_padded_crop(
-    frame_bgr: np.ndarray, xyxy: np.ndarray, out_path: Path, pad_ratio: float = 0.15
+    frame_bgr: np.ndarray, xyxy: np.ndarray, out_path: Path, pad_ratio: float = 0.05
 ) -> Path:
     h, w = frame_bgr.shape[:2]
     x1, y1, x2, y2 = [float(v) for v in xyxy]
@@ -564,13 +564,13 @@ class VisionPipeline:
                 ordered_crops,
                 action.attribute_filter,
                 self.ollama,
-                max_crops=15,
+                max_crops=30,
                 progress_callback=progress_callback,
             )
             if self.ollama is None:
                 warnings.append("Ollama offline; attribute filter kept base-class tracks.")
-            if len(ordered_crops) > 15:
-                warnings.append("Tracked object count exceeded max_crops=15 VLM verification cap.")
+            if len(ordered_crops) > 30:
+                warnings.append("Tracked object count exceeded max_crops=30 VLM verification cap.")
             allowed_ids: set[int] = set()
             for tid, (matched, rationale) in verdicts.items():
                 self.store.save_attribute_result(

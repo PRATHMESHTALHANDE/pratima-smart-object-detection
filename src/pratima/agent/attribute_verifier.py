@@ -12,7 +12,7 @@ def verify_track_attributes(
     crops_by_tid: dict[int, Path],
     attribute_query: str,
     client: OllamaClientWrapper | None,
-    max_crops: int = 15,
+    max_crops: int = 30,
     progress_callback: Callable[[int, int, str], None] | None = None,
 ) -> dict[int, tuple[bool, str]]:
     """Evaluate an attribute phrase (e.g. 'red', 'wearing helmet') once per unique tracker_id."""
@@ -26,8 +26,11 @@ def verify_track_attributes(
         return results
 
     question = (
-        f"Does the main object in this crop match the attribute '{attribute_query}'? "
-        'Reply with JSON {"matched": true/false, "rationale": "short reason"}.'
+        f"Focus ONLY on the centered person/object in this crop (ignore background people at edges). "
+        f"Does it match '{attribute_query}'? "
+        "Treat 'shirt', 'top', 't-shirt', 'tee', and dark 'jacket'/'hoodie' flexibly unless contrasted, "
+        "and treat very dark/black clothing in night scenes as matching 'black'. "
+        'Reply strictly with JSON {"matched": true/false, "rationale": "short reason"}.'
     )
     total = min(len(crops_by_tid), max_crops)
     for idx, (tid, crop_path) in enumerate(crops_by_tid.items()):

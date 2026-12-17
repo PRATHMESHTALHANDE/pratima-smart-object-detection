@@ -163,10 +163,12 @@ class ZoneStateTracker:
         shape_id: str,
         shape_type: Literal["polygon", "rect", "circle"],
         polygon_px: np.ndarray,
+        exit_grace_frames: int = 3,
     ) -> None:
         self.shape_id = shape_id
         self.shape_type = shape_type
         self.polygon_px = polygon_px
+        self.exit_grace_frames = exit_grace_frames
         self.zone = sv.PolygonZone(
             polygon=polygon_px,
             triggering_anchors=[sv.Position.BOTTOM_CENTER],
@@ -175,6 +177,7 @@ class ZoneStateTracker:
         self.out_count = 0
         self.current_count = 0
         self._entered_info: dict[int, tuple[float, str]] = {}
+        self._absent_streak: dict[int, int] = {}
         self._dwell_durations: list[float] = []
 
     def update(
@@ -194,18 +197,21 @@ class ZoneStateTracker:
 
         class_names = detections.data.get("class_name", [])
         currently_inside: set[int] = set()
+        detected_tids: set[int] = set()
 
         if len(detections) > 0 and detections.tracker_id is not None:
             for idx, tid_raw in enumerate(detections.tracker_id):
                 tid = int(tid_raw)
                 if tid < 0:
                     continue
+                detected_tids.add(tid)
                 is_in = bool(inside_mask[idx])
                 cls_name = str(class_names[idx]) if idx < len(class_names) else "object"
                 s_dir = screen_dirs.get(tid, "stationary")
 
                 if is_in:
                     currently_inside.add(tid)
+                    self._absent_streak[tid] = 0
                     if tid not in self._entered_info:
                         self._entered_info[tid] = (timestamp_s, cls_name)
                         self.in_count += 1
@@ -222,8 +228,15 @@ class ZoneStateTracker:
                             )
                         )
 
-        exited = [tid for tid in list(self._entered_info) if tid not in currently_inside]
-        for tid in exited:
+        missing = [tid for tid in list(self._entered_info) if tid not in currently_inside]
+        for tid in missing:
+            # Explicit out-of-zone detection exits immediately; occluded/missing tracks wait grace frames
+            if tid not in detected_tids:
+                streak = self._absent_streak.get(tid, 0) + 1
+                self._absent_streak[tid] = streak
+                if streak < self.exit_grace_frames:
+                    continue
+            self._absent_streak.pop(tid, None)
             enter_ts, cls_name = self._entered_info.pop(tid)
             dwell = max(0.0, timestamp_s - enter_ts)
             self._dwell_durations.append(dwell)

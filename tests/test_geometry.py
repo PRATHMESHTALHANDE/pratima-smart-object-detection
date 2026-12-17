@@ -131,7 +131,9 @@ def test_empty_frame_triggers_zone_exit_and_direction_stats_align() -> None:
     ev1 = engine.step(0, 0.0, _det([[20, 20, 50, 50]], [1], ["dog"]))
     assert len(ev1) == 1 and ev1[0].event_type == "enter"
 
-    # Empty frame must record exit and reset current_count
-    ev2 = engine.step(1, 1.0, sv.Detections.empty())
+    # 1-frame dropout does not prematurely exit; 3 consecutive empty frames trigger exit
+    assert engine.step(1, 1.0, sv.Detections.empty()) == []
+    assert engine.step(2, 2.0, sv.Detections.empty()) == []
+    ev2 = engine.step(3, 3.0, sv.Detections.empty())
     assert len(ev2) == 1 and ev2[0].event_type == "exit" and ev2[0].base_class == "dog"
     assert engine.get_stats()[0].current_count == 0
