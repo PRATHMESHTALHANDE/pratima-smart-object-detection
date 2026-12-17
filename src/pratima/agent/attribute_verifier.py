@@ -25,11 +25,30 @@ def verify_track_attributes(
             results[tid] = (True, "Ollama client unavailable; kept base-class track.")
         return results
 
-    question = (
-        f"Focus ONLY on the centered person/object in this crop (ignore background people at edges). "
-        f"Does it match '{attribute_query}'? "
+    clothing_words = (
+        "shirt",
+        "top",
+        "t-shirt",
+        "tee",
+        "jacket",
+        "hoodie",
+        "coat",
+        "dress",
+        "pants",
+        "vest",
+        "uniform",
+        "suit",
+    )
+    is_clothing = any(w in attribute_query.lower() for w in clothing_words)
+    hint = (
         "Treat 'shirt', 'top', 't-shirt', 'tee', and dark 'jacket'/'hoodie' flexibly unless contrasted, "
         "and treat very dark/black clothing in night scenes as matching 'black'. "
+        if is_clothing
+        else ""
+    )
+    question = (
+        f"Focus ONLY on the centered object/person in this crop (ignore background items or people at edges). "
+        f"Does it match '{attribute_query}'? {hint}"
         'Reply strictly with JSON {"matched": true/false, "rationale": "short reason"}.'
     )
     total = min(len(crops_by_tid), max_crops)
