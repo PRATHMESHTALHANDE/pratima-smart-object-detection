@@ -74,43 +74,41 @@ def _stitch_occluded_tracks(
     track_classes: dict[int, str],
     best_conf: dict[int, float],
     best_crop: dict[int, Path],
-    min_iou: float = 0.25,
+    min_iou: float = 0.35,
 ) -> dict[int, int]:
-    """Merge non-overlapping same-class tracks that re-appear at the same spatial box after occlusion."""
-    spans: dict[int, list[Any]] = {}
+    """Merge non-overlapping same-class tracks whose median boxes overlap after occlusion."""
+    raw_boxes: dict[int, list[tuple[int, np.ndarray]]] = {}
     for rec in records:
         dets = rec.detections
         if dets.tracker_id is None:
             continue
         for i, raw_tid in enumerate(dets.tracker_id):
             tid = int(raw_tid)
-            box = dets.xyxy[i]
-            if tid not in spans:
-                spans[tid] = [rec.frame_idx, rec.frame_idx, box, box]
-            else:
-                spans[tid][1] = rec.frame_idx
-                spans[tid][3] = box
+            raw_boxes.setdefault(tid, []).append((rec.frame_idx, dets.xyxy[i]))
+
+    spans: dict[int, list[Any]] = {}
+    for tid, pts in raw_boxes.items():
+        med_box = np.median(np.asarray([p[1] for p in pts], dtype=np.float32), axis=0)
+        spans[tid] = [pts[0][0], pts[-1][0], med_box]
 
     remap: dict[int, int] = {}
     for tid in sorted(spans, key=lambda t: spans[t][0]):
-        start_f, _, first_box, _ = spans[tid]
+        start_f, _, med_box = spans[tid]
         cls_name = track_classes.get(tid)
         best_root: int | None = None
         best_score = min_iou
-        for cand, (_, cand_end, _, cand_last_box) in spans.items():
+        for cand, (_, cand_end, cand_med_box) in spans.items():
             if cand == tid or cand_end >= start_f:
                 continue
             if track_classes.get(cand) != cls_name:
                 continue
-            score = _box_iou(cand_last_box, first_box)
+            score = _box_iou(cand_med_box, med_box)
             if score >= best_score:
                 best_score = score
                 best_root = remap.get(cand, cand)
         if best_root is not None:
             remap[tid] = best_root
-            # Extend root span to cover merged tail for subsequent chained occlusions
             spans[best_root][1] = max(spans[best_root][1], spans[tid][1])
-            spans[best_root][3] = spans[tid][3]
 
     if not remap:
         return remap
