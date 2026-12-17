@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 from pratima.agent.ollama_client import OllamaClientWrapper
@@ -11,7 +12,8 @@ def verify_track_attributes(
     crops_by_tid: dict[int, Path],
     attribute_query: str,
     client: OllamaClientWrapper | None,
-    max_crops: int = 25,
+    max_crops: int = 15,
+    progress_callback: Callable[[int, int, str], None] | None = None,
 ) -> dict[int, tuple[bool, str]]:
     """Evaluate an attribute phrase (e.g. 'red', 'wearing helmet') once per unique tracker_id."""
     results: dict[int, tuple[bool, str]] = {}
@@ -27,10 +29,17 @@ def verify_track_attributes(
         f"Does the main object in this crop match the attribute '{attribute_query}'? "
         'Reply with JSON {"matched": true/false, "rationale": "short reason"}.'
     )
-    for idx, (tid, crop_path) in enumerate(sorted(crops_by_tid.items())):
+    total = min(len(crops_by_tid), max_crops)
+    for idx, (tid, crop_path) in enumerate(crops_by_tid.items()):
         if idx >= max_crops:
             results[tid] = (False, f"Skipped VLM check beyond max_crops={max_crops} limit.")
             continue
+        if progress_callback:
+            progress_callback(
+                idx + 1,
+                total,
+                f"Verifying '{attribute_query}' on track #{tid} ({idx + 1}/{total})...",
+            )
         if not crop_path.is_file():
             results[tid] = (False, "Crop file missing.")
             continue

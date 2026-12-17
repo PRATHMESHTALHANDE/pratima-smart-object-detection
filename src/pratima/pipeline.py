@@ -30,10 +30,26 @@ from pratima.schemas import (
     BackendChoice,
     DetectImageAction,
     DrawnShape,
+    NormalizedPoint,
     RunSummary,
     TrackVideoAction,
 )
 from pratima.storage.event_store import EventStore
+
+
+def _default_full_frame_shape() -> DrawnShape:
+    """Fallback full-frame polygon when the user did not draw any line or zone."""
+    return DrawnShape(
+        id="full_frame",
+        type="rect",
+        points=[
+            NormalizedPoint(x=0.0, y=0.0),
+            NormalizedPoint(x=1.0, y=0.0),
+            NormalizedPoint(x=1.0, y=1.0),
+            NormalizedPoint(x=0.0, y=1.0),
+        ],
+        label="full_frame",
+    )
 
 
 @dataclass
@@ -267,6 +283,8 @@ class VisionPipeline:
         )
 
         selected_shapes = [s for s in shapes if not action.shape_ids or s.id in action.shape_ids]
+        if not selected_shapes:
+            selected_shapes = [_default_full_frame_shape()]
         self.store.create_run(
             run_id=run_id,
             media_path=str(image_path),
@@ -400,6 +418,8 @@ class VisionPipeline:
             action.backend, "video", action.prompt_free, classes=action.classes
         )
         selected_shapes = [s for s in shapes if not action.shape_ids or s.id in action.shape_ids]
+        if not selected_shapes:
+            selected_shapes = [_default_full_frame_shape()]
         crossing_thresh = 1 if action.stride > 1 else 2
         geom = GeometryEngine(
             selected_shapes,
@@ -532,19 +552,25 @@ class VisionPipeline:
                         candidate_ids.add(ev.tracker_id)
                 crops_to_verify = {tid: p for tid, p in best_crop.items() if tid in candidate_ids}
 
-            if progress_callback:
-                progress_callback(
-                    expected_steps,
-                    expected_steps,
-                    f"Verifying '{action.attribute_filter}' on {len(crops_to_verify)} candidate tracks via Ollama...",
-                )
+            # Sort candidates by highest detection confidence so clearest subjects are verified first
+            sorted_tids = sorted(
+                crops_to_verify.keys(),
+                key=lambda tid: best_conf.get(tid, 0.0),
+                reverse=True,
+            )
+            ordered_crops = {tid: crops_to_verify[tid] for tid in sorted_tids}
+
             verdicts = verify_track_attributes(
-                crops_to_verify, action.attribute_filter, self.ollama
+                ordered_crops,
+                action.attribute_filter,
+                self.ollama,
+                max_crops=15,
+                progress_callback=progress_callback,
             )
             if self.ollama is None:
                 warnings.append("Ollama offline; attribute filter kept base-class tracks.")
-            if len(crops_to_verify) > 25:
-                warnings.append("Tracked object count exceeded max_crops=25 VLM verification cap.")
+            if len(ordered_crops) > 15:
+                warnings.append("Tracked object count exceeded max_crops=15 VLM verification cap.")
             allowed_ids: set[int] = set()
             for tid, (matched, rationale) in verdicts.items():
                 self.store.save_attribute_result(

@@ -97,3 +97,10 @@ def test_pipeline_image_and_video_smoke(tmp_path: Path) -> None:
         [s.model_dump() for s in vid_res.shape_stats],
     )
     assert score["mae"] == 0.0
+
+    # No drawn shapes: defaults to full_frame polygon zone so events & stats are populated
+    full_res = pipeline.run_video(vid_path, TrackVideoAction(classes=["car"]), [])
+    assert len(full_res.shape_stats) == 1
+    assert full_res.shape_stats[0].shape_id == "full_frame"
+    assert full_res.shape_stats[0].in_count >= 1
+    assert Path(full_res.annotated_media_path or "").is_file()
