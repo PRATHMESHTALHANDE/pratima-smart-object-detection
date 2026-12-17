@@ -147,6 +147,30 @@ def test_planner_ignores_preposition_in_and_enforces_media_type() -> None:
     assert isinstance(cleaned, TrackVideoAction)
     assert cleaned.attribute_filter is None
 
+    # Person-role queries ("police") map to COCO "person" + VLM attribute_filter
+    police_fb = plan_user_request("Track police only", "video", [line], client=None)
+    assert isinstance(police_fb, TrackVideoAction)
+    assert police_fb.classes == ["person"]
+    assert police_fb.attribute_filter == "police officer"
+
+    police_llm = _FakeOllamaClient(
+        json_reply={
+            "action": "track_video",
+            "classes": ["police"],
+            "attribute_filter": None,
+            "shape_ids": ["line_1"],
+        }
+    )
+    police_act = plan_user_request("Track police only", "video", [line], client=police_llm)  # type: ignore[arg-type]
+    assert isinstance(police_act, TrackVideoAction)
+    assert police_act.classes == ["person"]
+    assert police_act.attribute_filter == "police officer"
+
+    police_car_fb = plan_user_request("Track police car", "video", [line], client=None)
+    assert isinstance(police_car_fb, TrackVideoAction)
+    assert police_car_fb.classes == ["car"]
+    assert police_car_fb.attribute_filter == "police"
+
 
 def test_readonly_sqlite_blocks_mutations(tmp_path: Path) -> None:
     store = EventStore(tmp_path / "events.sqlite")

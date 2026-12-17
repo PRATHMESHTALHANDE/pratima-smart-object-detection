@@ -18,6 +18,53 @@ from pratima.schemas import (
     TrackVideoAction,
 )
 
+PERSON_ROLE_ATTRIBUTES: dict[str, str] = {
+    "police": "police officer",
+    "policeman": "police officer",
+    "policewoman": "police officer",
+    "police officer": "police officer",
+    "cop": "police officer",
+    "cops": "police officer",
+    "officer": "police officer",
+    "security": "security guard",
+    "guard": "security guard",
+    "security guard": "security guard",
+    "firefighter": "firefighter",
+    "fireman": "firefighter",
+    "doctor": "doctor",
+    "nurse": "nurse",
+    "soldier": "soldier",
+    "worker": "worker",
+}
+
+_VEHICLE_CLASSES = {"car", "truck", "bus", "motorcycle", "bicycle", "van", "vehicle"}
+
+
+def _normalize_person_roles(
+    classes: list[str], attribute_filter: str | None
+) -> tuple[list[str], str | None]:
+    """Map person-role nouns (e.g. 'police') to 'person' + VLM attribute_filter."""
+    has_vehicle = any(c in _VEHICLE_CLASSES for c in classes)
+    out_classes: list[str] = []
+    attr = attribute_filter
+    for cls in classes:
+        key = cls.strip().lower()
+        if key in PERSON_ROLE_ATTRIBUTES:
+            if has_vehicle:
+                attr = attr or key
+                continue
+            if "person" not in out_classes:
+                out_classes.append("person")
+            role_attr = PERSON_ROLE_ATTRIBUTES[key]
+            if not attr:
+                attr = role_attr
+            elif role_attr not in attr.lower():
+                attr = f"{attr} {role_attr}"
+        elif cls not in out_classes:
+            out_classes.append(cls)
+    return out_classes, attr
+
+
 PLANNER_SYSTEM_PROMPT = """You are Pratima's spatial vision planner.
 Convert the user's message and the currently drawn shapes into ONE JSON object matching one of:
 1) {"action":"detect_image","classes":["cat"],"prompt_free":false,"attribute_filter":null,"shape_ids":[],"backend":"auto","conf":0.25}
@@ -29,6 +76,7 @@ Rules:
 - Never set direction_filter, tracker, backend, stride, or conf to null; use "any" for direction_filter when unspecified.
 - For "all objects" / "everything", set "prompt_free": true and "classes": [].
 - For color/clothing/attribute phrases like "red car" or "person with helmet", put the base noun ("car", "person") in "classes" and put the modifier ("red", "with helmet") in "attribute_filter".
+- For human roles, uniforms, or occupations (e.g. "police", "police officer", "cop", "security guard", "firefighter", "doctor", "nurse", "soldier"), set "classes": ["person"] and put the role/uniform in "attribute_filter" (e.g. "police officer").
 - If the user mentions moving/handheld camera, set "tracker": "botsort"; otherwise "bytetrack".
 - If media_type is "video" and the user asks about counts/history from an already completed run (e.g. "how many crossed in the first minute?"), choose "query_events".
 - Output valid JSON only."""
@@ -161,6 +209,8 @@ def fallback_parse_request(
         "many",
         "here",
         "there",
+        "only",
+        "just",
         *color_words,
     }
     tokens = re.findall(r"[a-zA-Z]+", lower)
@@ -180,6 +230,8 @@ def fallback_parse_request(
         classes = classes[:5]
         if not classes:
             prompt_free = True
+
+    classes, found_attr = _normalize_person_roles(classes, found_attr)
 
     if media_type == "image":
         return DetectImageAction(
@@ -223,10 +275,18 @@ def plan_user_request(
             return QueryEventsAction.model_validate(raw)
         if media_type == "image" and action_name in {"detect_image", "track_video"}:
             raw_copy = {**raw, "action": "detect_image"}
-            return DetectImageAction.model_validate(raw_copy)
+            act = DetectImageAction.model_validate(raw_copy)
+            act.classes, act.attribute_filter = _normalize_person_roles(
+                act.classes, act.attribute_filter
+            )
+            return act
         if media_type == "video" and action_name in {"track_video", "detect_image"}:
             raw_copy = {**raw, "action": "track_video"}
-            return TrackVideoAction.model_validate(raw_copy)
+            act_v = TrackVideoAction.model_validate(raw_copy)
+            act_v.classes, act_v.attribute_filter = _normalize_person_roles(
+                act_v.classes, act_v.attribute_filter
+            )
+            return act_v
     except Exception:
         pass
 
