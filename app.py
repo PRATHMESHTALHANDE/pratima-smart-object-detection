@@ -360,15 +360,15 @@ summary = st.session_state.get("last_summary")
 if summary is not None:
     st.divider()
     st.subheader("Annotated output & metrics")
-    total_crossings = sum(s.in_count + s.out_count for s in summary.shape_stats)
-    total_entries = sum(s.entries for s in summary.shape_stats)
+    total_in = sum(s.in_count for s in summary.shape_stats)
+    total_out = sum(s.out_count for s in summary.shape_stats)
     m1, m2, m3 = st.columns(3)
     m1.metric(
         "Matched Count (Unique)",
         summary.total_detections if summary.media_type == "image" else summary.total_unique_tracks,
     )
-    m2.metric("Zone Entries", total_entries)
-    m3.metric("Line Crossings (In + Out)", total_crossings)
+    m2.metric("In / Entered", total_in)
+    m3.metric("Out / Exited", total_out)
     st.success(
         f"Run `{summary.run_id}` finished in {summary.elapsed_s}s using `{summary.backend_used}` — "
         f"{summary.frames_processed or 1} frames processed, {summary.total_detections} detections, "
