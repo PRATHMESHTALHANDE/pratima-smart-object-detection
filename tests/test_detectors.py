@@ -98,6 +98,21 @@ def test_tracker_drops_negative_ids_and_activates_low_conf() -> None:
         tracked = update_tracker(tracker, det, frame)
     assert tracked.tracker_id is None or bool(np.all(tracked.tracker_id >= 0))
 
+    # BoT-SORT with OpenCVAppearanceEncoder Re-ID
+    from pratima.detectors.base import OpenCVAppearanceEncoder
+
+    enc = OpenCVAppearanceEncoder()
+    assert enc.extract_embeddings(sv.Detections.empty(), frame).shape == (0, 0)
+    colored_frame = np.full((200, 200, 3), 240, dtype=np.uint8)
+    embs = enc.extract_embeddings(det, colored_frame)
+    assert embs.shape == (1, OpenCVAppearanceEncoder.DIM)
+    assert np.isclose(np.linalg.norm(embs[0]), 1.0, atol=1e-4)
+
+    botsort_tracker = create_tracker("botsort", frame_rate=30.0, conf=0.25)
+    for _ in range(3):
+        bs_tracked = update_tracker(botsort_tracker, det, colored_frame)
+    assert bs_tracked.tracker_id is None or bool(np.all(bs_tracked.tracker_id >= 0))
+
 
 def test_coco_subset_and_dml_auto_routing(tmp_path: Path) -> None:
     from pratima.detectors.yolo_dml_backend import is_coco_subset

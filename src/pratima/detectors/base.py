@@ -73,6 +73,37 @@ def release_gpu_memory() -> None:
             pass
 
 
+class OpenCVAppearanceEncoder:
+    """Lightweight zero-dependency appearance encoder (2x2 HSV spatial histogram) for BoT-SORT Re-ID."""
+
+    DIM = 96
+
+    def extract_embeddings(self, detections: sv.Detections, frame: np.ndarray) -> np.ndarray:
+        n = len(detections)
+        if n == 0:
+            return np.empty((0, 0), dtype=np.float32)
+
+        import cv2
+
+        h, w = frame.shape[:2]
+        embs: list[np.ndarray] = []
+        for x1, y1, x2, y2 in detections.xyxy:
+            crop = frame[max(0, int(y1)) : min(h, int(y2)), max(0, int(x1)) : min(w, int(x2))]
+            if crop.size == 0:
+                embs.append(np.zeros(self.DIM, dtype=np.float32))
+                continue
+            hsv = cv2.cvtColor(cv2.resize(crop, (32, 32)), cv2.COLOR_BGR2HSV)
+            feats = [
+                cv2.calcHist([hsv[r, c]], [0, 1], None, [6, 4], [0, 180, 0, 256]).flatten()
+                for r in (slice(0, 16), slice(16, 32))
+                for c in (slice(0, 16), slice(16, 32))
+            ]
+            vec = np.concatenate(feats).astype(np.float32)
+            norm = float(np.linalg.norm(vec))
+            embs.append(vec / norm if norm > 1e-6 else vec)
+        return np.vstack(embs)
+
+
 def create_tracker(
     tracker_type: TrackerChoice, frame_rate: float, conf: float = 0.25, stride: int = 1
 ) -> Any:
@@ -83,19 +114,36 @@ def create_tracker(
     act_thresh = max(0.15, min(0.55, conf))
     high_thresh = max(act_thresh + 0.05, min(0.65, conf + 0.10))
     min_frames = 1 if stride > 1 else 3
-    lost_buffer = max(30, fps * 3)
+    lost_buffer = max(30, fps * 6)
 
     if tracker_type == "botsort" and hasattr(trackers, "BoTSORTTracker"):
         try:
+            from trackers.reid.config import ReIDConfig
+
             return trackers.BoTSORTTracker(
                 lost_track_buffer=lost_buffer,
                 frame_rate=fps,
                 track_activation_threshold=act_thresh,
                 high_conf_det_threshold=high_thresh,
                 minimum_consecutive_frames=min_frames,
+                reid_model=OpenCVAppearanceEncoder(),
+                reid_config=ReIDConfig(
+                    appearance_threshold=0.35,
+                    proximity_threshold=0.85,
+                    fusion="botsort",
+                ),
             )
-        except TypeError:
-            return trackers.BoTSORTTracker()
+        except (TypeError, ImportError):
+            try:
+                return trackers.BoTSORTTracker(
+                    lost_track_buffer=lost_buffer,
+                    frame_rate=fps,
+                    track_activation_threshold=act_thresh,
+                    high_conf_det_threshold=high_thresh,
+                    minimum_consecutive_frames=min_frames,
+                )
+            except TypeError:
+                return trackers.BoTSORTTracker()
 
     if hasattr(trackers, "ByteTrackTracker"):
         try:

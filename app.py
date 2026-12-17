@@ -153,7 +153,12 @@ with st.sidebar:
         ["line", "freedraw", "polygon", "rect", "circle", "transform"],
         index=0,
     )
-    tracker_choice = st.selectbox("Tracker", ["bytetrack", "botsort"], index=0)
+    tracker_choice = st.selectbox(
+        "Tracker",
+        ["botsort", "bytetrack"],
+        index=0,
+        help="botsort enables Camera Motion Compensation + HSV Re-ID for occluded objects.",
+    )
     default_stride = 1 if (hw.dml_available or hw.device == "cuda") else 2
     stride = st.slider(
         "Frame stride (1 = every frame, higher = faster)",
